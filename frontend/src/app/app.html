@@ -1,0 +1,16 @@
+<header class="topbar">
+  <a class="brand" routerLink="/">Cloud Kitchen</a>
+  <nav>
+    <a routerLink="/">Kitchens</a>
+    <a routerLink="/cart">Cart</a>
+    @if (auth.user(); as u) {
+      <span class="who">{{ u.email }}</span>
+      <a (click)="auth.logout()">Sign out</a>
+    } @else {
+      <a routerLink="/login">Sign in</a>
+    }
+  </nav>
+</header>
+<main>
+  <router-outlet />
+</main>

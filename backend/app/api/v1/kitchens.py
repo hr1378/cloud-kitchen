@@ -1,0 +1,72 @@
+from flask import Blueprint, jsonify, request
+from sqlalchemy import select
+from sqlalchemy.orm import selectinload
+
+from ...extensions import db
+from ...models import ItemOptionGroup, Kitchen, MenuCategory, MenuItem
+from ...services.order_service import OrderError
+from .serializers import kitchen_json
+
+bp = Blueprint("kitchens", __name__, url_prefix="/kitchens")
+
+
+@bp.get("")
+def list_kitchens():
+    """List open kitchens, optionally filtered by brand slug or name search."""
+    q = (
+        select(Kitchen)
+        .options(selectinload(Kitchen.brand))
+        .where(Kitchen.is_open.is_(True))
+        .order_by(Kitchen.name)
+    )
+    brand = request.args.get("brand")
+    if brand:
+        q = q.join(Kitchen.brand).where(Kitchen.brand.has(slug=brand))
+    search = request.args.get("q")
+    if search:
+        q = q.where(Kitchen.name.ilike(f"%{search}%"))
+
+    limit = min(int(request.args.get("limit", 50)), 200)
+    offset = max(int(request.args.get("offset", 0)), 0)
+    kitchens = db.session.scalars(q.limit(limit).offset(offset))
+    return jsonify({"kitchens": [kitchen_json(k) for k in kitchens]})
+
+
+@bp.get("/<int:kitchen_id>")
+def get_kitchen(kitchen_id):
+    kitchen = db.session.scalar(
+        select(Kitchen)
+        .options(
+            selectinload(Kitchen.brand),
+            selectinload(Kitchen.categories)
+            .selectinload(MenuCategory.items)
+            .selectinload(MenuItem.option_groups)
+            .selectinload(ItemOptionGroup.options),
+        )
+        .where(Kitchen.id == kitchen_id)
+    )
+    if kitchen is None:
+        return jsonify({"error": {"code": "KITCHEN_NOT_FOUND", "message": "Kitchen not found"}}), 404
+    return jsonify(kitchen_json(kitchen, include_menu=True))
+
+
+@bp.get("/<int:kitchen_id>/capacity")
+def kitchen_capacity(kitchen_id):
+    """Live capacity for checkout pre-flight."""
+    from ...models import Order
+    from sqlalchemy import func
+    kitchen = db.session.get(Kitchen, kitchen_id)
+    if kitchen is None:
+        return jsonify({"error": {"code": "KITCHEN_NOT_FOUND", "message": "Kitchen not found"}}), 404
+    active = db.session.scalar(
+        select(func.count(Order.id)).where(
+            Order.kitchen_id == kitchen.id,
+            Order.status.in_(["PENDING", "CONFIRMED", "PREPARING", "READY"]),
+        )
+    ) or 0
+    return jsonify({
+        "kitchen_id": kitchen.id,
+        "active_orders": active,
+        "max_concurrent_orders": kitchen.max_concurrent_orders,
+        "available": active < kitchen.max_concurrent_orders and kitchen.is_open,
+    })

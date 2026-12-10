@@ -1,0 +1,320 @@
+from datetime import datetime, timezone
+from decimal import Decimal
+
+from sqlalchemy import (
+    BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, Index,
+    Integer, Numeric, String, Text, UniqueConstraint,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from ..extensions import db
+
+
+def utcnow():
+    return datetime.now(timezone.utc)
+
+
+class TimestampMixin:
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )
+
+
+class Brand(TimestampMixin, db.Model):
+    __tablename__ = "brands"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    slug: Mapped[str] = mapped_column(String(140), unique=True, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+    kitchens: Mapped[list["Kitchen"]] = relationship(back_populates="brand")
+
+
+class Kitchen(TimestampMixin, db.Model):
+    __tablename__ = "kitchens"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    brand_id: Mapped[int] = mapped_column(ForeignKey("brands.id"), nullable=False)
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    slug: Mapped[str] = mapped_column(String(180), unique=True, nullable=False)
+    address: Mapped[str] = mapped_column(Text, nullable=False)
+    # Simple lat/lng for future geo search; nullable until geocoded
+    latitude: Mapped[float | None] = mapped_column()
+    longitude: Mapped[float | None] = mapped_column()
+    phone: Mapped[str | None] = mapped_column(String(40))
+    is_open: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    # Capacity: max concurrent orders the kitchen will accept
+    max_concurrent_orders: Mapped[int] = mapped_column(Integer, default=10, nullable=False)
+    avg_prep_minutes: Mapped[int] = mapped_column(Integer, default=20, nullable=False)
+    delivery_fee: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0.00"), nullable=False)
+    min_order_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0.00"), nullable=False)
+
+    brand: Mapped[Brand] = relationship(back_populates="kitchens")
+    categories: Mapped[list["MenuCategory"]] = relationship(back_populates="kitchen")
+
+    __table_args__ = (
+        CheckConstraint("max_concurrent_orders > 0", name="ck_kitchens_capacity_positive"),
+        CheckConstraint("avg_prep_minutes > 0", name="ck_kitchens_prep_positive"),
+        CheckConstraint("delivery_fee >= 0", name="ck_kitchens_fee_nonneg"),
+    )
+
+
+class MenuCategory(TimestampMixin, db.Model):
+    __tablename__ = "menu_categories"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kitchen_id: Mapped[int] = mapped_column(ForeignKey("kitchens.id"), nullable=False)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+    kitchen: Mapped[Kitchen] = relationship(back_populates="categories")
+    items: Mapped[list["MenuItem"]] = relationship(back_populates="category")
+
+    __table_args__ = (
+        UniqueConstraint("kitchen_id", "name", name="uq_category_kitchen_name"),
+    )
+
+
+class MenuItem(TimestampMixin, db.Model):
+    __tablename__ = "menu_items"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kitchen_id: Mapped[int] = mapped_column(ForeignKey("kitchens.id"), nullable=False)
+    category_id: Mapped[int] = mapped_column(ForeignKey("menu_categories.id"), nullable=False)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text)
+    price: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    image_url: Mapped[str | None] = mapped_column(String(500))
+    is_available: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    # Daily stock cap; NULL = unlimited
+    daily_stock_limit: Mapped[int | None] = mapped_column(Integer)
+    # Items sold out for the day tracked separately so availability resets daily
+    sold_today: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    prep_time_minutes: Mapped[int] = mapped_column(Integer, default=15, nullable=False)
+
+    category: Mapped[MenuCategory] = relationship(back_populates="items")
+    option_groups: Mapped[list["ItemOptionGroup"]] = relationship(
+        back_populates="item", cascade="all, delete-orphan", order_by="ItemOptionGroup.sort_order"
+    )
+
+    __table_args__ = (
+        Index("ix_menu_items_kitchen_available", "kitchen_id", "is_available"),
+        CheckConstraint("price >= 0", name="ck_items_price_nonneg"),
+        CheckConstraint("daily_stock_limit IS NULL OR daily_stock_limit > 0", name="ck_items_stock_pos"),
+        CheckConstraint("sold_today >= 0", name="ck_items_sold_nonneg"),
+    )
+
+
+class ItemOptionGroup(TimestampMixin, db.Model):
+    __tablename__ = "item_option_groups"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    item_id: Mapped[int] = mapped_column(ForeignKey("menu_items.id"), nullable=False)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)  # e.g. "Size", "Extras"
+    min_select: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    max_select: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+    item: Mapped[MenuItem] = relationship(back_populates="option_groups")
+    options: Mapped[list["ItemOption"]] = relationship(
+        back_populates="group", cascade="all, delete-orphan", order_by="ItemOption.sort_order"
+    )
+
+    __table_args__ = (
+        CheckConstraint("min_select >= 0", name="ck_optgroup_min_nonneg"),
+        CheckConstraint("max_select >= min_select", name="ck_optgroup_max_gte_min"),
+    )
+
+
+class ItemOption(TimestampMixin, db.Model):
+    __tablename__ = "item_options"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    group_id: Mapped[int] = mapped_column(ForeignKey("item_option_groups.id"), nullable=False)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    price_delta: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0.00"), nullable=False)
+    is_available: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+    group: Mapped[ItemOptionGroup] = relationship(back_populates="options")
+
+    __table_args__ = (
+        UniqueConstraint("group_id", "name", name="uq_option_group_name"),
+        # price_delta may be negative (discount options); the service layer
+        # guarantees the resulting unit_price stays >= 0.
+        CheckConstraint("price_delta >= -999.99", name="ck_option_delta_bounds"),
+    )
+
+
+# ---------- Orders ----------
+
+ORDER_STATUSES = (
+    "PENDING",            # created, awaiting kitchen acceptance / payment capture
+    "CONFIRMED",          # kitchen accepted; queued for prep
+    "PREPARING",
+    "READY",              # food ready, awaiting courier pickup
+    "OUT_FOR_DELIVERY",
+    "DELIVERED",
+    "CANCELLED",
+    "FAILED",             # payment or system failure
+)
+
+TERMINAL_STATUSES = {"DELIVERED", "CANCELLED", "FAILED"}
+
+# Allowed transitions; anything not listed is rejected by the state machine.
+ORDER_TRANSITIONS: dict[str, set[str]] = {
+    "PENDING": {"CONFIRMED", "CANCELLED", "FAILED"},
+    "CONFIRMED": {"PREPARING", "CANCELLED"},
+    "PREPARING": {"READY", "CANCELLED"},
+    "READY": {"OUT_FOR_DELIVERY", "CANCELLED"},
+    "OUT_FOR_DELIVERY": {"DELIVERED", "CANCELLED"},
+    "DELIVERED": set(),
+    "CANCELLED": set(),
+    "FAILED": set(),
+}
+
+
+class Order(TimestampMixin, db.Model):
+    __tablename__ = "orders"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # Human-friendly order number, unique
+    order_number: Mapped[str] = mapped_column(String(20), unique=True, nullable=False)
+    kitchen_id: Mapped[int] = mapped_column(ForeignKey("kitchens.id"), nullable=False)
+    # No auth yet: opaque customer reference (session id / phone). Indexed for order history.
+    customer_ref: Mapped[str] = mapped_column(String(80), nullable=False)
+    status: Mapped[str] = mapped_column(String(30), nullable=False, default="PENDING")
+    # Address snapshot at checkout time (orders must survive later address edits)
+    delivery_address: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    delivery_notes: Mapped[str | None] = mapped_column(Text)
+    # Pricing snapshot — never recomputed from live menu prices
+    subtotal: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    delivery_fee: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    tax_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    discount_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0.00"), nullable=False)
+    total: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), default="USD", nullable=False)
+    # Optimistic concurrency: incremented on every status change; clients must send it back
+    version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    # Estimated ready time set by kitchen; ETA shown to customer
+    estimated_ready_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cancelled_reason: Mapped[str | None] = mapped_column(Text)
+
+    kitchen: Mapped[Kitchen] = relationship()
+    items: Mapped[list["OrderItem"]] = relationship(
+        back_populates="order", cascade="all, delete-orphan", order_by="OrderItem.id"
+    )
+    events: Mapped[list["OrderEvent"]] = relationship(
+        back_populates="order", cascade="all, delete-orphan", order_by="OrderEvent.id"
+    )
+    payment: Mapped["Payment | None"] = relationship(
+        back_populates="order", uselist=False, cascade="all, delete-orphan"
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('PENDING','CONFIRMED','PREPARING','READY','OUT_FOR_DELIVERY','DELIVERED','CANCELLED','FAILED')",
+            name="ck_orders_status_valid",
+        ),
+        CheckConstraint("subtotal >= 0 AND total >= 0", name="ck_orders_amounts_nonneg"),
+        CheckConstraint("version > 0", name="ck_orders_version_pos"),
+        Index("ix_orders_kitchen_status", "kitchen_id", "status"),
+        Index("ix_orders_customer_ref", "customer_ref", "created_at"),
+    )
+
+
+class OrderItem(TimestampMixin, db.Model):
+    __tablename__ = "order_items"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    order_id: Mapped[int] = mapped_column(ForeignKey("orders.id"), nullable=False)
+    menu_item_id: Mapped[int] = mapped_column(ForeignKey("menu_items.id"), nullable=False)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)  # snapshot
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    unit_price: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)  # snapshot incl. option deltas
+    options: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)  # [{group, name, price_delta}]
+    line_total: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    notes: Mapped[str | None] = mapped_column(Text)
+
+    order: Mapped[Order] = relationship(back_populates="items")
+
+    __table_args__ = (
+        CheckConstraint("quantity > 0", name="ck_orderitems_qty_pos"),
+        CheckConstraint("unit_price >= 0 AND line_total >= 0", name="ck_orderitems_amounts_nonneg"),
+    )
+
+
+class OrderEvent(TimestampMixin, db.Model):
+    """Append-only audit log for an order. Never updated or deleted by the app."""
+
+    __tablename__ = "order_events"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    order_id: Mapped[int] = mapped_column(ForeignKey("orders.id"), nullable=False)
+    from_status: Mapped[str | None] = mapped_column(String(30))
+    to_status: Mapped[str] = mapped_column(String(30), nullable=False)
+    actor: Mapped[str] = mapped_column(String(120), nullable=False)  # e.g. "kitchen:7", "system", "customer"
+    note: Mapped[str | None] = mapped_column(Text)
+    payload: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
+
+    order: Mapped[Order] = relationship(back_populates="events")
+
+    __table_args__ = (
+        Index("ix_order_events_order_id", "order_id", "id"),
+    )
+
+
+class User(TimestampMixin, db.Model):
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email: Mapped[str] = mapped_column(String(320), unique=True, nullable=False)
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+    tokens: Mapped[list["AuthToken"]] = relationship(back_populates="user", cascade="all, delete-orphan")
+
+
+class AuthToken(TimestampMixin, db.Model):
+    """Opaque bearer token; only the SHA-256 hash is stored."""
+
+    __tablename__ = "auth_tokens"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    user: Mapped[User] = relationship(back_populates="tokens")
+
+    __table_args__ = (
+        Index("ix_auth_tokens_user_id", "user_id"),
+    )
+
+
+class Payment(TimestampMixin, db.Model):
+    __tablename__ = "payments"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    order_id: Mapped[int] = mapped_column(ForeignKey("orders.id"), unique=True, nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), default="USD", nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="PENDING", nullable=False)  # PENDING/AUTHORIZED/CAPTURED/REFUNDED/FAILED
+    provider: Mapped[str] = mapped_column(String(40), default="mock", nullable=False)
+    provider_ref: Mapped[str | None] = mapped_column(String(120))
+    failure_reason: Mapped[str | None] = mapped_column(Text)
+
+    order: Mapped[Order] = relationship(back_populates="payment")
+
+    __table_args__ = (
+        CheckConstraint("amount >= 0", name="ck_payments_amount_nonneg"),
+        CheckConstraint(
+            "status IN ('PENDING','AUTHORIZED','CAPTURED','REFUNDED','FAILED')",
+            name="ck_payments_status_valid",
+        ),
+    )

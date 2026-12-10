@@ -1,0 +1,236 @@
+import { Component, inject, signal, OnInit, computed } from '@angular/core';
+import { CommonModule } from '@angular/common';
+import { ActivatedRoute, RouterLink } from '@angular/router';
+import { ApiService } from '../core/api.service';
+import { CartService } from '../core/cart.service';
+import { Kitchen, MenuItem, MenuOption, OptionGroup, SelectedOption } from '../core/models';
+
+interface DraftSelection {
+  item: MenuItem;
+  qty: number;
+  // groupId -> set of option ids
+  picks: Record<number, number[]>;
+}
+
+@Component({
+  selector: 'app-menu',
+  imports: [CommonModule, RouterLink],
+  template: `
+    @if (kitchen(); as k) {
+      <div class="head">
+        <div>
+          <h1>{{ k.name }}</h1>
+          <div class="muted">{{ k.brand?.name }} · {{ k.address }} · ~{{ k.avg_prep_minutes }} min ·
+            delivery {{ money(k.delivery_fee) }} · min {{ money(k.min_order_amount) }}</div>
+        </div>
+        <span class="badge" [class.closed]="!k.is_open">{{ k.is_open ? 'Open' : 'Closed' }}</span>
+      </div>
+
+      @if (!k.is_open) { <p class="error">This kitchen is currently closed.</p> }
+
+      @for (cat of k.categories ?? []; track cat.id) {
+        <h2>{{ cat.name }}</h2>
+        <div class="items">
+          @for (item of cat.items; track item.id) {
+            <button class="item" (click)="openItem(item)" [disabled]="!k.is_open">
+              <div class="item-info">
+                <strong>{{ item.name }}</strong>
+                @if (item.description) { <div class="muted">{{ item.description }}</div> }
+                @if (item.option_groups.length) { <div class="muted small">Customizable</div> }
+              </div>
+              <span class="price">{{ money(item.price) }}</span>
+            </button>
+          }
+        </div>
+      }
+
+      @if (cartCount() > 0) {
+        <a class="cart-bar" routerLink="/cart">View cart ({{ cartCount() }})</a>
+      }
+    } @else if (loading()) {
+      <p>Loading menu…</p>
+    } @else {
+      <p class="error">Kitchen not found.</p>
+    }
+
+    @if (draft(); as d) {
+      <div class="overlay" (click)="closeDraft()">
+        <div class="dialog" (click)="$event.stopPropagation()">
+          <h3>{{ d.item.name }}</h3>
+          <div class="muted">{{ money(d.item.price) }}</div>
+
+          @for (g of d.item.option_groups; track g.id) {
+            <fieldset>
+              <legend>{{ g.name }}
+                <span class="muted">
+                  ({{ g.min_select === g.max_select ? g.min_select : g.min_select + '–' + g.max_select }})
+                </span>
+              </legend>
+              @for (o of g.options; track o.id) {
+                <label class="opt" [class.picked]="isPicked(g.id, o.id)">
+                  <input type="checkbox"
+                         [disabled]="!isPicked(g.id, o.id) && isFull(g)"
+                         [checked]="isPicked(g.id, o.id)"
+                         (change)="toggleOption(g, o.id)" />
+                  <span>{{ o.name }}</span>
+                  @if (Number(o.price_delta) > 0) { <span class="muted">+{{ money(o.price_delta) }}</span> }
+                </label>
+              }
+            </fieldset>
+          }
+
+          <div class="qty-row">
+            <label>Qty
+              <input type="number" min="1" max="50" [value]="d.qty" (change)="setQty($event)" />
+            </label>
+            <strong>{{ money(unitPrice(d)) }}</strong>
+          </div>
+
+          <div class="dialog-actions">
+            <button (click)="closeDraft()">Cancel</button>
+            <button class="primary" (click)="addToCart(d)" [disabled]="!validDraft(d)">Add to cart</button>
+          </div>
+        </div>
+      </div>
+    }
+  `,
+  styles: [`
+    .head { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; }
+    .badge { font-size: .75rem; padding: .2rem .6rem; border-radius: 999px; background: #d3f9d8; color: #2b8a3e; white-space: nowrap; }
+    .badge.closed { background: #ffe3e3; color: #c92a2a; }
+    .muted { color: #868e96; font-size: .875rem; }
+    .small { font-size: .78rem; }
+    .items { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: .75rem; }
+    .item { display: flex; justify-content: space-between; gap: 1rem; text-align: left;
+      border: 1px solid #e9ecef; border-radius: 10px; padding: .9rem 1rem; background: #fff; cursor: pointer; }
+    .item:hover { border-color: #e8590c; }
+    .item:disabled { opacity: .5; cursor: default; }
+    .price { font-weight: 600; white-space: nowrap; }
+    .cart-bar { position: fixed; bottom: 1.5rem; right: 1.5rem; background: #e8590c; color: #fff;
+      padding: .8rem 1.4rem; border-radius: 999px; text-decoration: none; font-weight: 600; box-shadow: 0 4px 14px rgba(0,0,0,.2); }
+    .overlay { position: fixed; inset: 0; background: rgba(0,0,0,.4); display: flex; align-items: center; justify-content: center; z-index: 10; }
+    .dialog { background: #fff; border-radius: 12px; padding: 1.5rem; width: min(480px, 92vw); max-height: 85vh; overflow: auto; }
+    fieldset { border: 1px solid #e9ecef; border-radius: 8px; margin: .75rem 0; }
+    legend { font-size: .9rem; padding: 0 .4rem; }
+    .opt { display: flex; gap: .6rem; align-items: center; padding: .35rem .2rem; cursor: pointer; }
+    .opt.picked { font-weight: 600; }
+    .qty-row { display: flex; justify-content: space-between; align-items: center; margin: 1rem 0; }
+    .qty-row input { width: 4rem; padding: .3rem; }
+    .dialog-actions { display: flex; justify-content: flex-end; gap: .75rem; }
+    button.primary { background: #e8590c; color: #fff; border: 0; border-radius: 8px; padding: .6rem 1.2rem; cursor: pointer; }
+    button.primary:disabled { opacity: .5; cursor: default; }
+    button { border: 1px solid #dee2e6; background: #fff; border-radius: 8px; padding: .55rem 1rem; cursor: pointer; }
+  `],
+})
+export class MenuComponent implements OnInit {
+  private route = inject(ActivatedRoute);
+  private api = inject(ApiService);
+  private cart = inject(CartService);
+
+  kitchen = signal<Kitchen | null>(null);
+  loading = signal(true);
+  draft = signal<DraftSelection | null>(null);
+  cartCount = this.cart.count;
+  protected readonly Number = Number;
+
+  ngOnInit() {
+    const id = Number(this.route.snapshot.paramMap.get('id'));
+    this.api.getKitchen(id).subscribe({
+      next: k => { this.kitchen.set(k); this.loading.set(false); sessionStorage.setItem('ck-kitchen-id', String(k.id)); },
+      error: () => this.loading.set(false),
+    });
+  }
+
+  money(v: string | number) { return `$${Number(v).toFixed(2)}`; }
+
+  openItem(item: MenuItem) {
+    const picks: Record<number, number[]> = {};
+    for (const g of item.option_groups) {
+      picks[g.id] = g.min_select > 0 && g.options.length ? [g.options[0].id] : [];
+    }
+    this.draft.set({ item, qty: 1, picks });
+  }
+
+  closeDraft() { this.draft.set(null); }
+
+  isPicked(groupId: number, optionId: number): boolean {
+    return this.draft()?.picks[groupId]?.includes(optionId) ?? false;
+  }
+
+  isFull(g: OptionGroup): boolean {
+    const d = this.draft();
+    if (!d) return false;
+    return (d.picks[g.id]?.length ?? 0) >= g.max_select;
+  }
+
+  toggleOption(g: OptionGroup, optionId: number) {
+    const d = this.draft();
+    if (!d) return;
+    const picks = { ...d.picks };
+    const current = [...(picks[g.id] ?? [])];
+    const idx = current.indexOf(optionId);
+    if (idx >= 0) {
+      if (current.length <= g.min_select) return; // can't go below min
+      current.splice(idx, 1);
+    } else {
+      if (g.max_select === 1) {
+        current.length = 0; // single-select group: replace
+      } else if (current.length >= g.max_select) {
+        return;
+      }
+      current.push(optionId);
+    }
+    picks[g.id] = current;
+    this.draft.set({ ...d, picks });
+  }
+
+  setQty(ev: Event) {
+    const d = this.draft();
+    if (!d) return;
+    const qty = Math.max(1, Math.min(50, Number((ev.target as HTMLInputElement).value) || 1));
+    this.draft.set({ ...d, qty });
+  }
+
+  unitPrice(d: DraftSelection): number {
+    let p = Number(d.item.price);
+    for (const g of d.item.option_groups) {
+      for (const oid of d.picks[g.id] ?? []) {
+        const opt = g.options.find(o => o.id === oid) as MenuOption | undefined;
+        if (opt) p += Number(opt.price_delta);
+      }
+    }
+    return p;
+  }
+
+  validDraft(d: DraftSelection): boolean {
+    return d.item.option_groups.every(g => {
+      const n = d.picks[g.id]?.length ?? 0;
+      return n >= g.min_select && n <= g.max_select;
+    });
+  }
+
+  addToCart(d: DraftSelection) {
+    const k = this.kitchen();
+    if (!k || !this.validDraft(d)) return;
+    const options: SelectedOption[] = [];
+    const labels: string[] = [];
+    for (const g of d.item.option_groups) {
+      for (const oid of d.picks[g.id] ?? []) {
+        const opt = g.options.find(o => o.id === oid) as MenuOption | undefined;
+        if (opt) {
+          options.push({ group_id: g.id, option_id: oid });
+          labels.push(opt.name);
+        }
+      }
+    }
+    this.cart.add({
+      menu_item_id: d.item.id,
+      name: d.item.name,
+      unit_price: this.unitPrice(d).toFixed(2),
+      quantity: d.qty,
+      options,
+      options_label: labels.join(', '),
+    });
+    this.closeDraft();
+  }
+}

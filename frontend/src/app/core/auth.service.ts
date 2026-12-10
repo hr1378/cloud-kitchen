@@ -1,0 +1,64 @@
+import { Injectable, signal } from '@angular/core';
+import { HttpClient } from '@angular/common/http';
+import { Observable, tap } from 'rxjs';
+
+const API = 'http://localhost:8000/api/v1';
+const TOKEN_KEY = 'ck-auth-token';
+const USER_KEY = 'ck-auth-user';
+
+export interface AuthUser {
+  id: number;
+  email: string;
+}
+
+interface AuthResponse {
+  token: string;
+  user: AuthUser;
+}
+
+@Injectable({ providedIn: 'root' })
+export class AuthService {
+  private readonly _user = signal<AuthUser | null>(this.loadUser());
+  readonly user = this._user.asReadonly();
+  readonly isLoggedIn = () => this._user() !== null;
+
+  constructor(private http: HttpClient) {}
+
+  get token(): string | null {
+    return localStorage.getItem(TOKEN_KEY);
+  }
+
+  private loadUser(): AuthUser | null {
+    try {
+      const u = localStorage.getItem(USER_KEY);
+      return u ? JSON.parse(u) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private save(res: AuthResponse) {
+    localStorage.setItem(TOKEN_KEY, res.token);
+    localStorage.setItem(USER_KEY, JSON.stringify(res.user));
+    this._user.set(res.user);
+  }
+
+  login(email: string, password: string): Observable<AuthResponse> {
+    return this.http.post<AuthResponse>(`${API}/auth/login`, { email, password })
+      .pipe(tap(r => this.save(r)));
+  }
+
+  register(email: string, password: string): Observable<AuthResponse> {
+    return this.http.post<AuthResponse>(`${API}/auth/register`, { email, password })
+      .pipe(tap(r => this.save(r)));
+  }
+
+  logout() {
+    const token = this.token;
+    // fire-and-forget revoke; local state clears regardless
+    this.http.post(`${API}/auth/logout`, {}).subscribe({ error: () => {} });
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(USER_KEY);
+    this._user.set(null);
+  }
+}

@@ -1,0 +1,1 @@
+-- Local dev convenience: nothing required; migrations own the schema.
