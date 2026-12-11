@@ -50,6 +50,31 @@ def get_kitchen(kitchen_id):
     return jsonify(kitchen_json(kitchen, include_menu=True))
 
 
+@bp.get("/<int:kitchen_id>/dashboard")
+def kitchen_dashboard(kitchen_id):
+    """API composition: kitchen profile + CQRS read-model stats in one call,
+    avoiding chatty fan-out from the client."""
+    kitchen = db.session.scalar(
+        select(Kitchen).options(selectinload(Kitchen.brand)).where(Kitchen.id == kitchen_id)
+    )
+    if kitchen is None:
+        return jsonify({"error": {"code": "KITCHEN_NOT_FOUND", "message": "Kitchen not found"}}), 404
+    from ...models import KitchenOrderStats
+    stats = db.session.get(KitchenOrderStats, kitchen_id)
+    return jsonify({
+        "kitchen": kitchen_json(kitchen),
+        "stats": {
+            "total_orders": stats.total_orders if stats else 0,
+            "pending_count": stats.pending_count if stats else 0,
+            "active_count": stats.active_count if stats else 0,
+            "delivered_count": stats.delivered_count if stats else 0,
+            "cancelled_count": stats.cancelled_count if stats else 0,
+            "revenue_total": str(stats.revenue_total) if stats else "0.00",
+            "revenue_today": str(stats.revenue_today) if stats else "0.00",
+        },
+    })
+
+
 @bp.get("/<int:kitchen_id>/capacity")
 def kitchen_capacity(kitchen_id):
     """Live capacity for checkout pre-flight."""

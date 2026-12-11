@@ -24,7 +24,7 @@ from ..models import (
     ItemOptionGroup, Kitchen, MenuItem, Order, OrderEvent, OrderItem, Payment,
     ORDER_TRANSITIONS, TERMINAL_STATUSES,
 )
-from . import events as event_bus
+from . import events
 from . import payments
 
 log = logging.getLogger(__name__)
@@ -245,16 +245,12 @@ def create_order(kitchen_id: int, customer_ref: str, lines: list[dict],
         raise OrderError("PAYMENT_FAILED", "Payment failed", 402)
 
     _record_event(order, None, "PENDING", "system", "order created")
+    events.emit(
+        "order.created", "order", order.id, ordering_key=str(order.id),
+        order_id=order.id, order_number=order.order_number,
+        kitchen_id=kitchen.id, status=order.status, total=str(order.total),
+    )
     db.session.commit()
-
-    event_bus.get_event_bus().publish({
-        "type": "order.created",
-        "order_id": order.id,
-        "order_number": order.order_number,
-        "kitchen_id": kitchen.id,
-        "status": order.status,
-        "total": str(order.total),
-    })
 
     return order
 
@@ -314,18 +310,13 @@ def transition_order(order_id: int, to_status: str, actor: str,
         _handle_cancellation(order)
 
     _record_event(order, from_status, to_status, actor, note=note, payload=payload)
+    events.emit(
+        "order.status_changed", "order", order.id, ordering_key=str(order.id),
+        order_id=order.id, order_number=order.order_number,
+        kitchen_id=order.kitchen_id, from_status=from_status, to_status=to_status,
+        version=order.version, actor=actor,
+    )
     db.session.commit()
-
-    event_bus.get_event_bus().publish({
-        "type": "order.status_changed",
-        "order_id": order.id,
-        "order_number": order.order_number,
-        "kitchen_id": order.kitchen_id,
-        "from_status": from_status,
-        "to_status": to_status,
-        "version": order.version,
-        "actor": actor,
-    })
     return order
 
 

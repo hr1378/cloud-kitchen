@@ -33,6 +33,9 @@ interface DraftSelection {
         <div class="items">
           @for (item of cat.items; track item.id) {
             <button class="item" (click)="openItem(item)" [disabled]="!k.is_open">
+              @if (item.image_url) {
+                <img class="thumb" [src]="imgUrl(item.image_url)" [alt]="item.name" loading="lazy" />
+              }
               <div class="item-info">
                 <strong>{{ item.name }}</strong>
                 @if (item.description) { <div class="muted">{{ item.description }}</div> }
@@ -101,8 +104,10 @@ interface DraftSelection {
     .muted { color: #868e96; font-size: .875rem; }
     .small { font-size: .78rem; }
     .items { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: .75rem; }
-    .item { display: flex; justify-content: space-between; gap: 1rem; text-align: left;
-      border: 1px solid #e9ecef; border-radius: 10px; padding: .9rem 1rem; background: #fff; cursor: pointer; }
+    .item { display: flex; gap: .9rem; align-items: center; text-align: left;
+      border: 1px solid #e9ecef; border-radius: 10px; padding: .7rem; background: #fff; cursor: pointer; }
+    .thumb { width: 72px; height: 72px; border-radius: 8px; object-fit: cover; flex-shrink: 0; background: #f1f3f5; }
+    .item-info { flex: 1; min-width: 0; }
     .item:hover { border-color: #e8590c; }
     .item:disabled { opacity: .5; cursor: default; }
     .price { font-weight: 600; white-space: nowrap; }
@@ -142,6 +147,11 @@ export class MenuComponent implements OnInit {
   }
 
   money(v: string | number) { return `$${Number(v).toFixed(2)}`; }
+
+  imgUrl(path: string): string {
+    // Absolute paths (/static/...) are served by the Flask API
+    return path.startsWith('http') ? path : `http://localhost:8000${path}`;
+  }
 
   openItem(item: MenuItem) {
     const picks: Record<number, number[]> = {};

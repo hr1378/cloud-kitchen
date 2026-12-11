@@ -1,9 +1,13 @@
 import json
 import logging
+import uuid
+from datetime import datetime, timezone
 
 from flask import current_app
+from sqlalchemy import select
 
-from ..extensions import get_redis
+from ..extensions import db, get_redis
+from ..models import OutboxEvent
 
 log = logging.getLogger(__name__)
 
@@ -52,6 +56,55 @@ class GcpEventBus(EventBus):
             self._client.publish(self._topic_path, data).result(timeout=5)
         except Exception:
             log.exception("failed to publish event to pubsub")
+
+
+EVENT_SCHEMA_VERSION = 1
+
+
+def envelope(event_type: str, aggregate_type: str, aggregate_id, ordering_key: str, **data) -> dict:
+    """Domain event envelope. `version` is the event schema version —
+    consumers must tolerate unknown fields and missing optional ones."""
+    return {
+        "event_id": uuid.uuid4().hex,
+        "type": event_type,
+        "version": EVENT_SCHEMA_VERSION,
+        "occurred_at": datetime.now(timezone.utc).isoformat(),
+        "aggregate_type": aggregate_type,
+        "aggregate_id": str(aggregate_id),
+        "ordering_key": ordering_key,
+        "data": data,
+    }
+
+
+def emit(event_type: str, aggregate_type: str, aggregate_id, ordering_key: str, **data) -> OutboxEvent:
+    """Write a domain event to the transactional outbox.
+
+    MUST be called inside the same transaction as the state change —
+    the relay publishes it asynchronously. This is the only way domain
+    code should announce events (no direct bus.publish)."""
+    env = envelope(event_type, aggregate_type, aggregate_id, ordering_key, **data)
+    row = OutboxEvent(
+        event_id=env["event_id"],
+        event_type=event_type,
+        event_version=EVENT_SCHEMA_VERSION,
+        aggregate_type=aggregate_type,
+        aggregate_id=str(aggregate_id),
+        ordering_key=ordering_key,
+        payload=env,
+        occurred_at=datetime.fromisoformat(env["occurred_at"]),
+    )
+    db.session.add(row)
+    return row
+
+
+def unpublished_batch(limit: int = 100) -> list[OutboxEvent]:
+    return list(db.session.scalars(
+        select(OutboxEvent)
+        .where(OutboxEvent.published_at.is_(None))
+        .order_by(OutboxEvent.id)
+        .limit(limit)
+        .with_for_update(skip_locked=True)
+    ))
 
 
 _bus: EventBus | None = None

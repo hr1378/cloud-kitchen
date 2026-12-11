@@ -96,6 +96,26 @@ PENDING → CONFIRMED → PREPARING → READY → OUT_FOR_DELIVERY → DELIVERED
 | `PAYMENTS_MOCK` | `true` | swap `services/payments.py` for Stripe etc. |
 | `CORS_ORIGINS` | `http://localhost:4200,...` | comma-separated |
 
+### Workers
+
+```bash
+cd backend
+.venv/bin/python -m app.workers.relay                              # outbox -> bus
+.venv/bin/python -m app.workers.consumer --name kitchen-stats      # projections
+.venv/bin/python -m app.workers.backfill                           # rebuild read models
+# or all-in-one via compose: docker compose -f infra/docker-compose.yml up -d relay consumer
+```
+
+### Admin/ops endpoints
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| GET | `/api/v1/admin/events/dead-letters` | DLQ (`?pending=true`) |
+| POST | `/api/v1/admin/events/dead-letters/:id/replay` | Requeue poison message |
+| GET | `/api/v1/admin/events/lag` | Outbox backlog + consumer lag |
+| GET | `/api/v1/admin/kitchens/:id/stats` | Read-model stats |
+| GET | `/api/v1/kitchens/:id/dashboard` | Kitchen + stats composed |
+
 ## GCP Pub/Sub
 
 Local default uses Redis pub/sub. For the emulator:
@@ -109,6 +129,68 @@ EVENT_BUS=gcp PUBSUB_EMULATOR_HOST=localhost:8085 python run.py
 Note: the SSE endpoint always polls the DB as a fallback, so realtime works in
 both modes; pub/sub just reduces latency.
 
+## Architecture
+
+### Process layout
+
+```
+Angular SPA ──HTTP──> Flask API (stateless, any # of replicas)
+                          │  same DB transaction
+                          ▼
+                     orders + order_events + outbox_events
+                          │            │
+              outbox relay │            └──> SSE streams (realtime UI)
+              (worker)     ▼
+                     Redis pub/sub ──or──> GCP Pub/Sub (EVENT_BUS=gcp)
+                          │
+                     consumers (workers) ──> read models (CQRS)
+```
+
+- **API** (`app/api/v1`): stateless; scale horizontally behind any LB.
+- **Relay** (`python -m app.workers.relay`): drains `outbox_events` → bus.
+  `FOR UPDATE SKIP LOCKED` makes it safe to run multiple replicas.
+- **Consumers** (`python -m app.workers.consumer --name <n>`): poll the outbox
+  (the durable log), apply handlers idempotently, maintain `kitchen_order_stats`.
+- Compose services `relay` + `consumer` run the same image as the API.
+
+### Messaging semantics (section 5 checklist)
+
+| Concern | Implementation |
+|---|---|
+| Event schema | Envelope `{event_id, type, version, occurred_at, aggregate_*, ordering_key, data}`; `version` is the schema version — consumers must tolerate additive changes |
+| Ordering | `ordering_key = order_id`; consumers process outbox rows in id order so per-order events stay ordered |
+| Delivery | At-least-once. Consumers dedup via `inbox_events` (unique consumer+event_id) and keep a `consumer_cursors` position |
+| Idempotency | Inbox dedup + handlers written as idempotent upserts/counter deltas |
+| Outbox/inbox | `outbox_events` written in the domain transaction; `inbox_events` on the consumer side |
+| Retries | `consumer_failures` with exponential backoff `min(2^attempts, 300s)`, max 5 attempts |
+| Poison msgs / DLQ | `dead_letters` table; inspect + replay via `POST /api/v1/admin/events/dead-letters/:id/replay` |
+| Replay / rebuild | `python -m app.workers.backfill` rebuilds read models from source tables |
+| Lag/observability | `GET /api/v1/admin/events/lag` (unpublished outbox + per-consumer cursor lag) |
+
+Exactly-once end-to-end is **not** claimed: the broker may redeliver, DB commits
+can fail after handler effects — dedup + idempotent handlers are the mitigation.
+
+### Consistency & sagas (section 4 checklist)
+
+- **Strong consistency** stays inside Postgres: order + items + events + outbox +
+  stock decrement + payment row commit in ONE transaction. Inventory
+  (`sold_today`) uses guarded atomic UPDATEs; kitchen capacity is checked under
+  the same transaction.
+- **Checkout saga**: validate+price → reserve stock (guarded UPDATE) → capture
+  payment (mock) → emit `order.created`. Any failure rolls back the whole
+  transaction — compensations are implicit.
+- **Cancellation saga**: transition to CANCELLED → compensating actions in the
+  same transaction: payment refund (mock provider) + `sold_today` restock.
+- **Eventual consistency**: read models (`kitchen_order_stats`) lag the write
+  model by consumer poll interval (~0.5s). The dashboard endpoint
+  `/api/v1/kitchens/:id/dashboard` composes kitchen + stats in one call
+  (API composition, no client fan-out).
+- **Bounded contexts** (monolith modules, migration path to services):
+  `catalog` (brands/kitchens/menus), `ordering` (orders/payments),
+  `kitchen-ops` (queue/stats), `realtime` (SSE), `messaging` (outbox/consumers).
+  A microservice split would give each context its own schema/database;
+  today they share one Postgres deliberately — documented trade-off for MVP.
+
 ## Auth
 
 Email + password → opaque bearer token (SHA-256 hashed at rest, 30-day expiry,
@@ -118,7 +200,10 @@ roles are the next step. Endpoints: `/api/v1/auth/{register,login,logout,me}`.
 
 ## Not yet implemented (next phases)
 
-- RBAC (kitchen-operator, staff, partner, admin) — auth covers customers only
+- RBAC (kitchen-operator, staff, partner, admin) — auth covers customers only;
+  admin endpoints above are unauthenticated
+- Real service decomposition (separate deployables + database-per-service),
+  service discovery, saga orchestrator (currently compensation-in-transaction)
 - Real payments (Stripe), promotions engine, per-region taxes
 - Delivery partner assignment/routing, geo kitchen search
 - Read replicas, partitioning of `order_events`, materialized reporting views

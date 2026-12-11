@@ -31,9 +31,11 @@ def _sse(payload: dict) -> str:
 
 
 def _matches(ev: dict, order_id: int | None, kitchen_id: int | None) -> bool:
-    if order_id is not None and ev.get("order_id") != order_id:
+    # Envelope events nest fields under "data"; tolerate flat payloads too.
+    data = ev.get("data") if isinstance(ev.get("data"), dict) else ev
+    if order_id is not None and data.get("order_id") != order_id:
         return False
-    if kitchen_id is not None and ev.get("kitchen_id") != kitchen_id:
+    if kitchen_id is not None and data.get("kitchen_id") != kitchen_id:
         return False
     return True
 

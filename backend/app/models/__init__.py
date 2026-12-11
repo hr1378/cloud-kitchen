@@ -297,6 +297,117 @@ class AuthToken(TimestampMixin, db.Model):
     )
 
 
+# ---------- Messaging infrastructure (transactional outbox / inbox / DLQ) ----------
+
+class OutboxEvent(TimestampMixin, db.Model):
+    """Transactional outbox: written in the SAME transaction as the domain
+    change, then relayed to the message bus. Guarantees no lost events even
+    if the broker is down at commit time."""
+
+    __tablename__ = "outbox_events"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    event_id: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    event_type: Mapped[str] = mapped_column(String(80), nullable=False)
+    event_version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    aggregate_type: Mapped[str] = mapped_column(String(40), nullable=False)  # e.g. "order"
+    aggregate_id: Mapped[str] = mapped_column(String(40), nullable=False)    # e.g. order id
+    ordering_key: Mapped[str] = mapped_column(String(80), nullable=False)    # partition key, e.g. order_id
+    payload: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        Index("ix_outbox_unpublished", "published_at", "id"),
+        Index("ix_outbox_ordering_key", "ordering_key"),
+    )
+
+
+class InboxEvent(TimestampMixin, db.Model):
+    """Consumer-side dedup: one row per (consumer, event_id) processed.
+    Makes consumers idempotent under at-least-once delivery."""
+
+    __tablename__ = "inbox_events"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    consumer_name: Mapped[str] = mapped_column(String(80), nullable=False)
+    event_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    processed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("consumer_name", "event_id", name="uq_inbox_consumer_event"),
+    )
+
+
+class ConsumerCursor(TimestampMixin, db.Model):
+    """Last outbox id consumed by each consumer (ordering + resume point)."""
+
+    __tablename__ = "consumer_cursors"
+
+    consumer_name: Mapped[str] = mapped_column(String(80), primary_key=True)
+    last_outbox_id: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
+
+
+class ConsumerFailure(TimestampMixin, db.Model):
+    """Retry bookkeeping for failed event processing."""
+
+    __tablename__ = "consumer_failures"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    consumer_name: Mapped[str] = mapped_column(String(80), nullable=False)
+    event_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    payload: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    last_error: Mapped[str] = mapped_column(Text, nullable=False)
+    next_retry_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("consumer_name", "event_id", name="uq_failure_consumer_event"),
+        Index("ix_failures_retry", "next_retry_at"),
+    )
+
+
+class DeadLetter(TimestampMixin, db.Model):
+    """Poison messages: exceeded max attempts. Replayable via admin API."""
+
+    __tablename__ = "dead_letters"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    consumer_name: Mapped[str] = mapped_column(String(80), nullable=False)
+    event_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    event_type: Mapped[str] = mapped_column(String(80), nullable=False)
+    payload: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    error: Mapped[str] = mapped_column(Text, nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False)
+    failed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    replayed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    replay_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+    __table_args__ = (
+        Index("ix_deadletters_unreplayed", "replayed_at"),
+    )
+
+
+class KitchenOrderStats(TimestampMixin, db.Model):
+    """CQRS read model: per-kitchen order aggregates maintained by the
+    projection consumer. Dashboard reads this instead of scanning orders."""
+
+    __tablename__ = "kitchen_order_stats"
+
+    kitchen_id: Mapped[int] = mapped_column(ForeignKey("kitchens.id"), primary_key=True)
+    total_orders: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
+    pending_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    active_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)  # CONFIRMED..OUT_FOR_DELIVERY
+    delivered_count: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
+    cancelled_count: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
+    revenue_total: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=Decimal("0.00"), nullable=False)
+    revenue_today: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=Decimal("0.00"), nullable=False)
+    last_event_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_order_number: Mapped[str | None] = mapped_column(String(20))
+
+    kitchen: Mapped[Kitchen] = relationship()
+
+
 class Payment(TimestampMixin, db.Model):
     __tablename__ = "payments"
 

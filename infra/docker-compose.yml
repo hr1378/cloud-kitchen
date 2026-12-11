@@ -26,6 +26,36 @@ services:
       timeout: 3s
       retries: 10
 
+  # Outbox relay: publishes outbox_events -> Redis pub/sub (or GCP Pub/Sub)
+  relay:
+    build: ../backend
+    environment:
+      DATABASE_URL: postgresql+psycopg://ck:ck@postgres:5432/cloudkitchen
+      REDIS_URL: redis://redis:6379/0
+      EVENT_BUS: redis
+    command: python -m app.workers.relay
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Projection consumer: builds kitchen_order_stats read model (CQRS)
+  consumer:
+    build: ../backend
+    environment:
+      DATABASE_URL: postgresql+psycopg://ck:ck@postgres:5432/cloudkitchen
+      REDIS_URL: redis://redis:6379/0
+      EVENT_BUS: redis
+    command: python -m app.workers.consumer --name kitchen-stats
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
   # Optional: Google Cloud Pub/Sub emulator for local dev.
   # Set EVENT_BUS=gcp and PUBSUB_EMULATOR_HOST=localhost:8085 to use it.
   # Start with: docker compose --profile gcp up pubsub-emulator
