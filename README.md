@@ -1,17 +1,17 @@
 # Cloud Kitchen Platform
 
-Multi-kitchen food ordering platform: Angular customer/kitchen UI + Flask REST API +
+Multi kitchen food ordering platform: Angular customer/kitchen UI + Flask REST API and
 PostgreSQL + Redis (pub/sub for realtime) with a GCP Pub/Sub option for production.
 
 ## Stack
 
-| Layer    | Tech |
-|----------|------|
-| Frontend | Angular 22 (standalone components, signals) |
-| API      | Flask 3, SQLAlchemy 2, Alembic migrations |
-| DB       | PostgreSQL 16 (Docker) |
+| Layer          | Tech                                                                                            |
+| -------------- | ----------------------------------------------------------------------------------------------- |
+| Frontend       | Angular 22 (standalone components, signals)                                                     |
+| API            | Flask 3, SQLAlchemy 2, Alembic migrations                                                       |
+| DB             | PostgreSQL 16 (Docker)                                                                          |
 | Cache / events | Redis 7 — pub/sub powers SSE realtime locally; `EVENT_BUS=gcp` switches to Google Cloud Pub/Sub |
-| Realtime | Server-Sent Events (`/api/v1/stream/...`) |
+| Realtime       | Server-Sent Events (`/api/v1/stream/...`)                                                       |
 
 ## Quick start
 
@@ -39,25 +39,25 @@ Seeded demo data: brands **Urban Bites** (Downtown + Riverside kitchens) and
 
 ## API (v1)
 
-| Method | Path | Purpose |
-|--------|------|---------|
-| GET | `/api/v1/kitchens` | List open kitchens (`?brand=`, `?q=`) |
-| GET | `/api/v1/kitchens/:id` | Kitchen + full menu |
-| GET | `/api/v1/kitchens/:id/capacity` | Live capacity check |
-| GET | `/api/v1/menus/kitchens/:id` | Menu-only payload |
-| POST | `/api/v1/orders/quote` | Price a cart (no order created) |
-| POST | `/api/v1/auth/register` | Create account → `{token, user}` |
-| POST | `/api/v1/auth/login` | Login → `{token, user}` |
-| POST | `/api/v1/auth/logout` | Revoke bearer token |
-| GET | `/api/v1/auth/me` | Current user (Bearer token) |
-| POST | `/api/v1/orders` | Checkout (Bearer token or `X-Customer-Ref` guest) |
-| GET | `/api/v1/orders` | Customer order history (`?customer_ref=`) |
-| GET | `/api/v1/orders/:id` | Order detail + events + payment |
-| POST | `/api/v1/orders/:id/cancel` | Cancel (body: `version`, `reason`) |
-| POST | `/api/v1/orders/:id/transition` | State machine transition |
-| GET | `/api/v1/orders/kitchen/:id/queue` | Kitchen prep queue |
-| GET | `/api/v1/stream/orders/:id` | SSE order tracking |
-| GET | `/api/v1/stream/kitchens/:id` | SSE kitchen queue |
+| Method | Path                               | Purpose                                           |
+| ------ | ---------------------------------- | ------------------------------------------------- |
+| GET    | `/api/v1/kitchens`                 | List open kitchens (`?brand=`, `?q=`)             |
+| GET    | `/api/v1/kitchens/:id`             | Kitchen + full menu                               |
+| GET    | `/api/v1/kitchens/:id/capacity`    | Live capacity check                               |
+| GET    | `/api/v1/menus/kitchens/:id`       | Menu-only payload                                 |
+| POST   | `/api/v1/orders/quote`             | Price a cart (no order created)                   |
+| POST   | `/api/v1/auth/register`            | Create account → `{token, user}`                  |
+| POST   | `/api/v1/auth/login`               | Login → `{token, user}`                           |
+| POST   | `/api/v1/auth/logout`              | Revoke bearer token                               |
+| GET    | `/api/v1/auth/me`                  | Current user (Bearer token)                       |
+| POST   | `/api/v1/orders`                   | Checkout (Bearer token or `X-Customer-Ref` guest) |
+| GET    | `/api/v1/orders`                   | Customer order history (`?customer_ref=`)         |
+| GET    | `/api/v1/orders/:id`               | Order detail + events + payment                   |
+| POST   | `/api/v1/orders/:id/cancel`        | Cancel (body: `version`, `reason`)                |
+| POST   | `/api/v1/orders/:id/transition`    | State machine transition                          |
+| GET    | `/api/v1/orders/kitchen/:id/queue` | Kitchen prep queue                                |
+| GET    | `/api/v1/stream/orders/:id`        | SSE order tracking                                |
+| GET    | `/api/v1/stream/kitchens/:id`      | SSE kitchen queue                                 |
 
 Error shape: `{"error": {"code": "...", "message": "..."}}`.
 
@@ -85,16 +85,16 @@ PENDING → CONFIRMED → PREPARING → READY → OUT_FOR_DELIVERY → DELIVERED
 
 ## Configuration (env)
 
-| Var | Default | Notes |
-|-----|---------|-------|
-| `DATABASE_URL` | `postgresql+psycopg://ck:ck@localhost:5433/cloudkitchen` | |
-| `REDIS_URL` | `redis://localhost:6379/0` | |
-| `EVENT_BUS` | `redis` | `gcp` for Google Cloud Pub/Sub |
-| `PUBSUB_PROJECT` / `PUBSUB_TOPIC` | `cloud-kitchen-dev` / `order-events` | |
-| `PUBSUB_EMULATOR_HOST` | — | e.g. `localhost:8085` with the compose `gcp` profile |
-| `TAX_RATE` | `0.08` | flat MVP rate |
-| `PAYMENTS_MOCK` | `true` | swap `services/payments.py` for Stripe etc. |
-| `CORS_ORIGINS` | `http://localhost:4200,...` | comma-separated |
+| Var                               | Default                                                  | Notes                                                |
+| --------------------------------- | -------------------------------------------------------- | ---------------------------------------------------- |
+| `DATABASE_URL`                    | `postgresql+psycopg://ck:ck@localhost:5433/cloudkitchen` |                                                      |
+| `REDIS_URL`                       | `redis://localhost:6379/0`                               |                                                      |
+| `EVENT_BUS`                       | `redis`                                                  | `gcp` for Google Cloud Pub/Sub                       |
+| `PUBSUB_PROJECT` / `PUBSUB_TOPIC` | `cloud-kitchen-dev` / `order-events`                     |                                                      |
+| `PUBSUB_EMULATOR_HOST`            | —                                                        | e.g. `localhost:8085` with the compose `gcp` profile |
+| `TAX_RATE`                        | `0.08`                                                   | flat MVP rate                                        |
+| `PAYMENTS_MOCK`                   | `true`                                                   | swap `services/payments.py` for Stripe etc.          |
+| `CORS_ORIGINS`                    | `http://localhost:4200,...`                              | comma-separated                                      |
 
 ### Workers
 
@@ -108,13 +108,13 @@ cd backend
 
 ### Admin/ops endpoints
 
-| Method | Path | Purpose |
-|--------|------|---------|
-| GET | `/api/v1/admin/events/dead-letters` | DLQ (`?pending=true`) |
-| POST | `/api/v1/admin/events/dead-letters/:id/replay` | Requeue poison message |
-| GET | `/api/v1/admin/events/lag` | Outbox backlog + consumer lag |
-| GET | `/api/v1/admin/kitchens/:id/stats` | Read-model stats |
-| GET | `/api/v1/kitchens/:id/dashboard` | Kitchen + stats composed |
+| Method | Path                                           | Purpose                       |
+| ------ | ---------------------------------------------- | ----------------------------- |
+| GET    | `/api/v1/admin/events/dead-letters`            | DLQ (`?pending=true`)         |
+| POST   | `/api/v1/admin/events/dead-letters/:id/replay` | Requeue poison message        |
+| GET    | `/api/v1/admin/events/lag`                     | Outbox backlog + consumer lag |
+| GET    | `/api/v1/admin/kitchens/:id/stats`             | Read-model stats              |
+| GET    | `/api/v1/kitchens/:id/dashboard`               | Kitchen + stats composed      |
 
 ## GCP Pub/Sub
 
@@ -155,17 +155,17 @@ Angular SPA ──HTTP──> Flask API (stateless, any # of replicas)
 
 ### Messaging semantics (section 5 checklist)
 
-| Concern | Implementation |
-|---|---|
-| Event schema | Envelope `{event_id, type, version, occurred_at, aggregate_*, ordering_key, data}`; `version` is the schema version — consumers must tolerate additive changes |
-| Ordering | `ordering_key = order_id`; consumers process outbox rows in id order so per-order events stay ordered |
-| Delivery | At-least-once. Consumers dedup via `inbox_events` (unique consumer+event_id) and keep a `consumer_cursors` position |
-| Idempotency | Inbox dedup + handlers written as idempotent upserts/counter deltas |
-| Outbox/inbox | `outbox_events` written in the domain transaction; `inbox_events` on the consumer side |
-| Retries | `consumer_failures` with exponential backoff `min(2^attempts, 300s)`, max 5 attempts |
-| Poison msgs / DLQ | `dead_letters` table; inspect + replay via `POST /api/v1/admin/events/dead-letters/:id/replay` |
-| Replay / rebuild | `python -m app.workers.backfill` rebuilds read models from source tables |
-| Lag/observability | `GET /api/v1/admin/events/lag` (unpublished outbox + per-consumer cursor lag) |
+| Concern           | Implementation                                                                                                                                                 |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Event schema      | Envelope `{event_id, type, version, occurred_at, aggregate_*, ordering_key, data}`; `version` is the schema version — consumers must tolerate additive changes |
+| Ordering          | `ordering_key = order_id`; consumers process outbox rows in id order so per-order events stay ordered                                                          |
+| Delivery          | At-least-once. Consumers dedup via `inbox_events` (unique consumer+event_id) and keep a `consumer_cursors` position                                            |
+| Idempotency       | Inbox dedup + handlers written as idempotent upserts/counter deltas                                                                                            |
+| Outbox/inbox      | `outbox_events` written in the domain transaction; `inbox_events` on the consumer side                                                                         |
+| Retries           | `consumer_failures` with exponential backoff `min(2^attempts, 300s)`, max 5 attempts                                                                           |
+| Poison msgs / DLQ | `dead_letters` table; inspect + replay via `POST /api/v1/admin/events/dead-letters/:id/replay`                                                                 |
+| Replay / rebuild  | `python -m app.workers.backfill` rebuilds read models from source tables                                                                                       |
+| Lag/observability | `GET /api/v1/admin/events/lag` (unpublished outbox + per-consumer cursor lag)                                                                                  |
 
 Exactly-once end-to-end is **not** claimed: the broker may redeliver, DB commits
 can fail after handler effects — dedup + idempotent handlers are the mitigation.
