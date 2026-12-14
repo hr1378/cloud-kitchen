@@ -13,9 +13,11 @@ from sqlalchemy import func, select
 from app import create_app
 from app.extensions import db
 from app.models import (
-    Brand, ItemOption, ItemOptionGroup, Kitchen, MenuCategory, MenuItem,
-    Order, OrderEvent,
+    Brand, DeliveryPartner, ItemOption, ItemOptionGroup, Kitchen, MenuCategory,
+    MenuItem, Order, OrderEvent, User,
 )
+from werkzeug.security import generate_password_hash
+
 from app.services import order_service
 
 
@@ -511,10 +513,44 @@ def backfill_images():
     return n
 
 
+DEMO_USERS = [
+    # (email, password, role) — demo accounts for RBAC; change before real use
+    ("admin@cloudkitchen.dev", "admin12345", "admin"),
+    ("kitchen@cloudkitchen.dev", "kitchen12345", "kitchen_operator"),
+    ("partner@cloudkitchen.dev", "partner12345", "delivery_partner"),
+    ("customer@cloudkitchen.dev", "customer12345", "customer"),
+]
+
+
+def seed_users(app):
+    """Create demo role accounts + a delivery partner profile (idempotent)."""
+    created = []
+    with app.app_context():
+        for email, password, role in DEMO_USERS:
+            if db.session.scalar(select(User).where(User.email == email)):
+                continue
+            user = User(email=email, password_hash=generate_password_hash(password), role=role)
+            db.session.add(user)
+            db.session.flush()
+            created.append(email)
+        # partner profile linked to the delivery_partner demo user
+        pu = db.session.scalar(select(User).where(User.email == "partner@cloudkitchen.dev"))
+        if pu and db.session.scalar(select(DeliveryPartner).where(DeliveryPartner.user_id == pu.id)) is None:
+            db.session.add(DeliveryPartner(
+                user_id=pu.id, name="Demo Courier", phone="+1-555-0100",
+                vehicle="e-bike", max_concurrent_deliveries=3,
+            ))
+        db.session.commit()
+    return created
+
+
 def main():
     app = create_app()
     created = seed_catalog(app)
     print("catalog:", ", ".join(created) if created else "nothing new")
+    users = seed_users(app)
+    if users:
+        print("users:", ", ".join(users))
     with app.app_context():
         n = backfill_images()
     if n:

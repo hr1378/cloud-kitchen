@@ -4,6 +4,7 @@ from sqlalchemy.orm import selectinload
 
 from ...extensions import db
 from ...models import ItemOptionGroup, Kitchen, MenuCategory, MenuItem
+from ...services import cache
 from ...services.order_service import OrderError
 from .serializers import kitchen_json
 
@@ -28,13 +29,21 @@ def list_kitchens():
 
     limit = min(int(request.args.get("limit", 50)), 200)
     offset = max(int(request.args.get("offset", 0)), 0)
-    kitchens = db.session.scalars(q.limit(limit).offset(offset))
-    return jsonify({"kitchens": [kitchen_json(k) for k in kitchens]})
+
+    # Cache-aside: catalog reads are hot + read-heavy; price/stock are NOT
+    # served from here (checkout always reprices live from Postgres).
+    key = f"kitchens:{brand or ''}:{search or ''}:{limit}:{offset}"
+    payload = cache.cache_aside(key, lambda: {
+        "kitchens": [
+            kitchen_json(k)
+            for k in db.session.scalars(q.limit(limit).offset(offset))
+        ]
+    }, ttl=60)
+    return jsonify(payload)
 
 
-@bp.get("/<int:kitchen_id>")
-def get_kitchen(kitchen_id):
-    kitchen = db.session.scalar(
+def _load_kitchen(kitchen_id):
+    return db.session.scalar(
         select(Kitchen)
         .options(
             selectinload(Kitchen.brand),
@@ -45,9 +54,16 @@ def get_kitchen(kitchen_id):
         )
         .where(Kitchen.id == kitchen_id)
     )
-    if kitchen is None:
+
+
+@bp.get("/<int:kitchen_id>")
+def get_kitchen(kitchen_id):
+    payload = cache.cache_aside(f"kitchen:{kitchen_id}", lambda: (
+        kitchen_json(k, include_menu=True) if (k := _load_kitchen(kitchen_id)) else None
+    ), ttl=120)
+    if payload is None:
         return jsonify({"error": {"code": "KITCHEN_NOT_FOUND", "message": "Kitchen not found"}}), 404
-    return jsonify(kitchen_json(kitchen, include_menu=True))
+    return jsonify(payload)
 
 
 @bp.get("/<int:kitchen_id>/dashboard")

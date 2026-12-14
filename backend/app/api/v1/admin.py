@@ -7,11 +7,24 @@ from flask import Blueprint, jsonify, request
 from sqlalchemy import func, select
 
 from ...extensions import db
+from ...services import rbac
 from ...models import (
-    ConsumerCursor, ConsumerFailure, DeadLetter, KitchenOrderStats, OutboxEvent,
+    ConsumerCursor, ConsumerFailure, DeadLetter, DeliveryPartner, KitchenOrderStats,
+    OutboxEvent, User,
 )
 
 bp = Blueprint("admin", __name__, url_prefix="/admin")
+
+
+@bp.before_request
+def _admin_only():
+    """All /admin endpoints require the admin role."""
+    user = rbac.current_user()
+    if user is None:
+        return jsonify({"error": {"code": "UNAUTHORIZED", "message": "Authentication required"}}), 401
+    if user.role != "admin":
+        return jsonify({"error": {"code": "FORBIDDEN", "message": "Admin role required"}}), 403
+    return None
 
 
 def _dlq_json(d: DeadLetter):
@@ -75,6 +88,9 @@ def replay_dead_letter(dlq_id: int):
     ))
     dl.replayed_at = datetime.now(timezone.utc)
     dl.replay_count += 1
+    user = rbac.current_user()
+    rbac.audit(user.email if user else "system", "dlq.replay", "dead_letter", dl.id,
+               {"event_id": dl.event_id, "consumer": dl.consumer_name})
     db.session.commit()
     return jsonify({"ok": True, "replayed": _dlq_json(dl)})
 
@@ -99,6 +115,75 @@ def consumer_lag():
             for c in cursors
         ],
     })
+
+
+# ---------- User / role management ----------
+
+@bp.get("/users")
+def list_users():
+    users = db.session.scalars(select(User).order_by(User.id)).all()
+    return jsonify({"users": [
+        {"id": u.id, "email": u.email, "role": u.role,
+         "created_at": u.created_at.isoformat() if u.created_at else None}
+        for u in users
+    ]})
+
+
+@bp.post("/users/<int:user_id>/role")
+def set_role(user_id: int):
+    body = request.get_json(silent=True) or {}
+    role = (body.get("role") or "").strip()
+    if role not in rbac.ROLES:
+        return jsonify({"error": {"code": "VALIDATION",
+                                  "message": f"role must be one of {rbac.ROLES}"}}), 400
+    user = db.session.get(User, user_id)
+    if user is None:
+        return jsonify({"error": {"code": "NOT_FOUND", "message": "User not found"}}), 404
+    old = user.role
+    user.role = role
+    admin = rbac.current_user()
+    rbac.audit(admin.email if admin else "system", "user.set_role", "user", user_id,
+               {"from": old, "to": role})
+    db.session.commit()
+    return jsonify({"id": user_id, "role": role})
+
+
+# ---------- Delivery partners ----------
+
+@bp.get("/partners")
+def list_partners():
+    partners = db.session.scalars(select(DeliveryPartner).order_by(DeliveryPartner.id)).all()
+    return jsonify({"partners": [
+        {"id": p.id, "user_id": p.user_id, "name": p.name, "phone": p.phone,
+         "vehicle": p.vehicle, "is_active": p.is_active,
+         "max_concurrent_deliveries": p.max_concurrent_deliveries}
+        for p in partners
+    ]})
+
+
+@bp.post("/partners")
+def create_partner():
+    body = request.get_json(silent=True) or {}
+    name = (body.get("name") or "").strip()
+    if not name:
+        return jsonify({"error": {"code": "VALIDATION", "message": "name required"}}), 400
+    partner = DeliveryPartner(
+        name=name,
+        phone=body.get("phone"),
+        vehicle=body.get("vehicle"),
+        user_id=body.get("user_id"),
+        max_concurrent_deliveries=int(body.get("max_concurrent_deliveries") or 3),
+    )
+    if partner.user_id:
+        u = db.session.get(User, partner.user_id)
+        if u:
+            u.role = "delivery_partner"
+    db.session.add(partner)
+    admin = rbac.current_user()
+    rbac.audit(admin.email if admin else "system", "partner.create", "delivery_partner",
+               "new", {"name": name})
+    db.session.commit()
+    return jsonify({"id": partner.id, "name": partner.name}), 201
 
 
 @bp.get("/kitchens/<int:kitchen_id>/stats")

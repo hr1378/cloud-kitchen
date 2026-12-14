@@ -51,6 +51,9 @@ class Kitchen(TimestampMixin, db.Model):
     avg_prep_minutes: Mapped[int] = mapped_column(Integer, default=20, nullable=False)
     delivery_fee: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0.00"), nullable=False)
     min_order_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0.00"), nullable=False)
+    # Cuisine/dietary discovery tags, e.g. ["burgers","american"], ["vegetarian"]
+    cuisine_tags: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
+    service_radius_km: Mapped[float] = mapped_column(default=5.0, nullable=False)
 
     brand: Mapped[Brand] = relationship(back_populates="kitchens")
     categories: Mapped[list["MenuCategory"]] = relationship(back_populates="kitchen")
@@ -94,6 +97,8 @@ class MenuItem(TimestampMixin, db.Model):
     # Items sold out for the day tracked separately so availability resets daily
     sold_today: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     prep_time_minutes: Mapped[int] = mapped_column(Integer, default=15, nullable=False)
+    # Dietary/allergen/search tags, e.g. ["vegetarian","gluten-free","spicy"]
+    dietary_tags: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
 
     category: Mapped[MenuCategory] = relationship(back_populates="items")
     option_groups: Mapped[list["ItemOptionGroup"]] = relationship(
@@ -274,8 +279,17 @@ class User(TimestampMixin, db.Model):
     email: Mapped[str] = mapped_column(String(320), unique=True, nullable=False)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    # RBAC: customer | kitchen_operator | delivery_partner | admin
+    role: Mapped[str] = mapped_column(String(30), default="customer", nullable=False)
 
     tokens: Mapped[list["AuthToken"]] = relationship(back_populates="user", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        CheckConstraint(
+            "role IN ('customer','kitchen_operator','delivery_partner','admin')",
+            name="ck_users_role_valid",
+        ),
+    )
 
 
 class AuthToken(TimestampMixin, db.Model):
@@ -406,6 +420,142 @@ class KitchenOrderStats(TimestampMixin, db.Model):
     last_order_number: Mapped[str | None] = mapped_column(String(20))
 
     kitchen: Mapped[Kitchen] = relationship()
+
+
+# ---------- Supporting aggregates: promotions, idempotency, delivery, notifications, audit ----------
+
+class Promotion(db.Model):
+    __tablename__ = "promotions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(40), unique=True, nullable=False)
+    description: Mapped[str | None] = mapped_column(String(200))
+    # percent_off (0-100) or fixed_amount off the subtotal
+    percent_off: Mapped[Decimal | None] = mapped_column(Numeric(5, 2))
+    fixed_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
+    min_subtotal: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0.00"), nullable=False)
+    max_discount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
+    max_uses: Mapped[int | None] = mapped_column(Integer)          # NULL = unlimited
+    used_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    starts_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    __table_args__ = (
+        CheckConstraint(
+            "(percent_off IS NOT NULL AND percent_off > 0 AND percent_off <= 100) "
+            "OR (fixed_amount IS NOT NULL AND fixed_amount > 0)",
+            name="ck_promo_value_valid",
+        ),
+    )
+
+
+class IdempotencyKey(TimestampMixin, db.Model):
+    """Checkout dedup: same Idempotency-Key returns the stored response."""
+
+    __tablename__ = "idempotency_keys"
+
+    key: Mapped[str] = mapped_column(String(120), primary_key=True)
+    endpoint: Mapped[str] = mapped_column(String(80), nullable=False)
+    response_status: Mapped[int] = mapped_column(Integer, nullable=False)
+    response_body: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    # NULL while in-flight; set when response is stored (detects concurrent dupes)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class DeliveryPartner(TimestampMixin, db.Model):
+    __tablename__ = "delivery_partners"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), unique=True)
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    phone: Mapped[str | None] = mapped_column(String(40))
+    vehicle: Mapped[str | None] = mapped_column(String(60))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    max_concurrent_deliveries: Mapped[int] = mapped_column(Integer, default=3, nullable=False)
+
+    user: Mapped["User | None"] = relationship()
+
+    __table_args__ = (
+        CheckConstraint("max_concurrent_deliveries > 0", name="ck_partner_load_pos"),
+    )
+
+
+class Delivery(TimestampMixin, db.Model):
+    __tablename__ = "deliveries"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    order_id: Mapped[int] = mapped_column(ForeignKey("orders.id"), unique=True, nullable=False)
+    partner_id: Mapped[int | None] = mapped_column(ForeignKey("delivery_partners.id"))
+    status: Mapped[str] = mapped_column(String(30), default="UNASSIGNED", nullable=False)
+    # pickup/dropoff coordinates snapshotted from kitchen + customer address
+    pickup_lat: Mapped[float | None] = mapped_column()
+    pickup_lng: Mapped[float | None] = mapped_column()
+    dropoff_lat: Mapped[float | None] = mapped_column()
+    dropoff_lng: Mapped[float | None] = mapped_column()
+    assigned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    picked_up_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+
+    order: Mapped[Order] = relationship()
+    partner: Mapped[DeliveryPartner | None] = relationship()
+
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('UNASSIGNED','ASSIGNED','PICKED_UP','DELIVERED','CANCELLED')",
+            name="ck_deliveries_status_valid",
+        ),
+        CheckConstraint("version > 0", name="ck_deliveries_version_pos"),
+        Index("ix_deliveries_partner_status", "partner_id", "status"),
+        Index("ix_deliveries_status", "status"),
+    )
+
+
+class Notification(TimestampMixin, db.Model):
+    """Outbound notification records (email/SMS/push stubs) with delivery state."""
+
+    __tablename__ = "notifications"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    order_id: Mapped[int | None] = mapped_column(ForeignKey("orders.id"))
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    channel: Mapped[str] = mapped_column(String(20), nullable=False)  # email|sms|push
+    template: Mapped[str] = mapped_column(String(80), nullable=False)
+    payload: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="PENDING", nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    last_error: Mapped[str | None] = mapped_column(Text)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('PENDING','SENT','FAILED','DEAD')",
+            name="ck_notifications_status_valid",
+        ),
+        Index("ix_notifications_pending", "status", "id"),
+    )
+
+
+class AdminAuditLog(TimestampMixin, db.Model):
+    """Append-only audit for privileged actions (refunds, role changes,
+    manual overrides, DLQ replays)."""
+
+    __tablename__ = "admin_audit_log"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    actor: Mapped[str] = mapped_column(String(120), nullable=False)
+    action: Mapped[str] = mapped_column(String(80), nullable=False)
+    entity_type: Mapped[str] = mapped_column(String(60), nullable=False)
+    entity_id: Mapped[str] = mapped_column(String(60), nullable=False)
+    payload: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
+    ip: Mapped[str | None] = mapped_column(String(60))
+
+    __table_args__ = (
+        Index("ix_audit_entity", "entity_type", "entity_id"),
+        Index("ix_audit_actor", "actor", "created_at"),
+    )
 
 
 class Payment(TimestampMixin, db.Model):

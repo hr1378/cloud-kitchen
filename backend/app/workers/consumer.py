@@ -193,11 +193,14 @@ if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
     ap = argparse.ArgumentParser()
     ap.add_argument("--name", required=True)
-    ap.add_argument("--handlers", default="kitchen-stats")
+    ap.add_argument("--handlers", default=None,
+                    help="handler registry key (defaults to --name)")
     args = ap.parse_args()
 
     from . import handlers as handler_mod
     registry = {
         "kitchen-stats": handler_mod.kitchen_stats_handlers,
+        "notifications": handler_mod.notification_handlers,
     }
-    run_consumer(create_app(), args.name, registry[args.handlers])
+    key = args.handlers or args.name
+    run_consumer(create_app(), args.name, registry[key])

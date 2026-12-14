@@ -53,7 +53,12 @@ const STATUS_ORDER = ['PENDING', 'CONFIRMED', 'PREPARING', 'READY', 'OUT_FOR_DEL
       }
     </div>
 
-    @if (error()) { <p class="error">{{ error() }}</p> }
+    @if (error()) {
+      <p class="error">{{ error() }}</p>
+      @if (error()?.includes('role')) {
+        <p class="muted">Kitchen staff must <a routerLink="/login">sign in</a> with a kitchen-operator or admin account (e.g. kitchen&#64;cloudkitchen.dev).</p>
+      }
+    }
   `,
   styles: [`
     .head { display: flex; align-items: baseline; gap: 1rem; }

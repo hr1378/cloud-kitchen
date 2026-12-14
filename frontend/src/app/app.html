@@ -2,9 +2,12 @@
   <a class="brand" routerLink="/">Cloud Kitchen</a>
   <nav>
     <a routerLink="/">Kitchens</a>
+    <a routerLink="/search">Search</a>
     <a routerLink="/cart">Cart</a>
     @if (auth.user(); as u) {
-      <span class="who">{{ u.email }}</span>
+      @if (u.role === 'delivery_partner') { <a routerLink="/partner">Deliveries</a> }
+      @if (u.role === 'admin') { <a routerLink="/admin">Admin</a> }
+      <span class="who">{{ u.email }} <em>({{ u.role }})</em></span>
       <a (click)="auth.logout()">Sign out</a>
     } @else {
       <a routerLink="/login">Sign in</a>

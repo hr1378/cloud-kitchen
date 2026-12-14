@@ -70,14 +70,84 @@ export class ApiService {
   }
 
   kitchenQueue(kitchenId: number): Observable<{ orders: Order[] }> {
-    return this.http.get<{ orders: Order[] }>(`${API}/orders/kitchen/${kitchenId}/queue`);
+    return this.http.get<{ orders: Order[] }>(`${API}/orders/kitchen/${kitchenId}/queue`,
+      { headers: this.headers() });
+  }
+
+  search(q: string, opts: { diet?: string; cuisine?: string; min_price?: number; max_price?: number } = {}):
+      Observable<{ items: any[]; kitchens: Kitchen[] }> {
+    let params = new HttpParams().set('q', q).set('limit', 30);
+    if (opts.diet) params = params.set('diet', opts.diet);
+    if (opts.cuisine) params = params.set('cuisine', opts.cuisine);
+    if (opts.min_price != null) params = params.set('min_price', opts.min_price);
+    if (opts.max_price != null) params = params.set('max_price', opts.max_price);
+    return this.http.get<{ items: any[]; kitchens: Kitchen[] }>(`${API}/search`, { params });
+  }
+
+  kitchensNear(lat: number, lng: number, radiusKm = 10):
+      Observable<{ kitchens: (Kitchen & { distance_km: number })[] }> {
+    const params = new HttpParams().set('lat', lat).set('lng', lng).set('radius_km', radiusKm);
+    return this.http.get<{ kitchens: (Kitchen & { distance_km: number })[] }>(
+      `${API}/search/kitchens/near`, { params });
+  }
+
+  // ---- delivery partner ----
+  myDeliveries(): Observable<{ deliveries: any[] }> {
+    return this.http.get<{ deliveries: any[] }>(`${API}/delivery/partners/me/deliveries`,
+      { headers: this.headers() });
+  }
+  claimDelivery(id: number): Observable<any> {
+    return this.http.post(`${API}/delivery/deliveries/${id}/claim`, {}, { headers: this.headers() });
+  }
+  transitionDelivery(id: number, toStatus: string): Observable<any> {
+    return this.http.post(`${API}/delivery/deliveries/${id}/transition`,
+      { to_status: toStatus }, { headers: this.headers() });
+  }
+  unassignedDeliveries(): Observable<{ deliveries: any[] }> {
+    return this.http.get<{ deliveries: any[] }>(`${API}/delivery/unassigned`,
+      { headers: this.headers() });
+  }
+  assignDelivery(id: number, partnerId: number): Observable<any> {
+    return this.http.post(`${API}/delivery/deliveries/${id}/assign`,
+      { partner_id: partnerId }, { headers: this.headers() });
+  }
+
+  // ---- admin ----
+  adminUsers(): Observable<{ users: any[] }> {
+    return this.http.get<{ users: any[] }>(`${API}/admin/users`, { headers: this.headers() });
+  }
+  setUserRole(userId: number, role: string): Observable<any> {
+    return this.http.post(`${API}/admin/users/${userId}/role`, { role }, { headers: this.headers() });
+  }
+  adminPartners(): Observable<{ partners: any[] }> {
+    return this.http.get<{ partners: any[] }>(`${API}/admin/partners`, { headers: this.headers() });
+  }
+  createPartner(body: { name: string; phone?: string; vehicle?: string; user_id?: number }): Observable<any> {
+    return this.http.post(`${API}/admin/partners`, body, { headers: this.headers() });
+  }
+  deadLetters(pending = true): Observable<{ dead_letters: any[] }> {
+    return this.http.get<{ dead_letters: any[] }>(`${API}/admin/events/dead-letters`,
+      { params: new HttpParams().set('pending', pending), headers: this.headers() });
+  }
+  replayDeadLetter(id: number): Observable<any> {
+    return this.http.post(`${API}/admin/events/dead-letters/${id}/replay`, {}, { headers: this.headers() });
+  }
+  consumerLag(): Observable<any> {
+    return this.http.get(`${API}/admin/events/lag`, { headers: this.headers() });
+  }
+  kitchenStats(kitchenId: number): Observable<any> {
+    return this.http.get(`${API}/admin/kitchens/${kitchenId}/stats`, { headers: this.headers() });
   }
 
   orderStreamUrl(orderId: number): string {
-    return `http://localhost:8000/api/v1/stream/orders/${orderId}`;
+    if (this.auth.token) {
+      return `http://localhost:8000/api/v1/stream/orders/${orderId}?token=${this.auth.token}`;
+    }
+    return `http://localhost:8000/api/v1/stream/orders/${orderId}?customer_ref=${this.customerRef()}`;
   }
 
   kitchenStreamUrl(kitchenId: number): string {
-    return `http://localhost:8000/api/v1/stream/kitchens/${kitchenId}`;
+    const t = this.auth.token ? `?token=${this.auth.token}` : '';
+    return `http://localhost:8000/api/v1/stream/kitchens/${kitchenId}${t}`;
   }
 }

@@ -13,7 +13,7 @@ def _err(e: AuthError):
 
 
 def _user_json(u):
-    return {"id": u.id, "email": u.email}
+    return {"id": u.id, "email": u.email, "role": u.role}
 
 
 @bp.post("/register")

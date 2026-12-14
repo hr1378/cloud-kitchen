@@ -105,4 +105,7 @@ def bearer_token() -> str | None:
     auth = request.headers.get("Authorization", "")
     if auth.startswith("Bearer "):
         return auth[7:].strip()
+    # EventSource can't set headers — allow ?token= for SSE endpoints only
+    if request.endpoint and request.endpoint.startswith("api_v1.realtime"):
+        return request.args.get("token")
     return None

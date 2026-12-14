@@ -9,6 +9,7 @@ const USER_KEY = 'ck-auth-user';
 export interface AuthUser {
   id: number;
   email: string;
+  role?: string;
 }
 
 interface AuthResponse {

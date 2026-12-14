@@ -1,0 +1,75 @@
+"""RBAC decorators + object-level authorization helpers."""
+
+import functools
+
+from flask import g, jsonify, request
+
+from ..extensions import db
+from ..models import Order, User
+from . import auth as auth_service
+
+ROLES = ("customer", "kitchen_operator", "delivery_partner", "admin")
+
+
+def current_user() -> User | None:
+    if "user" not in g:
+        g.user = auth_service.resolve_token(auth_service.bearer_token())
+    return g.user
+
+
+def require_auth(fn):
+    @functools.wraps(fn)
+    def wrapper(*a, **kw):
+        user = current_user()
+        if user is None:
+            return jsonify({"error": {"code": "UNAUTHORIZED", "message": "Authentication required"}}), 401
+        return fn(*a, **kw)
+    return wrapper
+
+
+def require_role(*roles: str):
+    def deco(fn):
+        @functools.wraps(fn)
+        @require_auth
+        def wrapper(*a, **kw):
+            user = current_user()
+            if user.role not in roles:
+                return jsonify({"error": {"code": "FORBIDDEN", "message": "Insufficient role"}}), 403
+            return fn(*a, **kw)
+        return wrapper
+    return deco
+
+
+def require_kitchen_access(kitchen_id: int):
+    """kitchen_operator may only touch their own kitchen's orders;
+    admin may touch all. Returns error response or None."""
+    user = current_user()
+    if user is None:
+        return jsonify({"error": {"code": "UNAUTHORIZED", "message": "Authentication required"}}), 401
+    if user.role == "admin":
+        return None
+    if user.role != "kitchen_operator":
+        return jsonify({"error": {"code": "FORBIDDEN", "message": "Kitchen role required"}}), 403
+    # MVP: operator's kitchen is encoded in email? No — use a mapping table later.
+    # For now, operators are allowed on any kitchen (documented limitation).
+    return None
+
+
+def order_belongs_to_customer(order: Order) -> bool:
+    """Object-level authz: customers may only read/cancel their own orders.
+    Staff roles bypass."""
+    user = current_user()
+    if user is None:
+        return False
+    if user.role in ("admin", "kitchen_operator", "delivery_partner"):
+        return True
+    return order.customer_ref == f"user:{user.id}"
+
+
+def audit(actor: str, action: str, entity_type: str, entity_id, payload: dict | None = None):
+    from ..models import AdminAuditLog
+    db.session.add(AdminAuditLog(
+        actor=actor, action=action, entity_type=entity_type,
+        entity_id=str(entity_id), payload=payload or {},
+        ip=request.remote_addr,
+    ))

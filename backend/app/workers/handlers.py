@@ -13,7 +13,8 @@ from decimal import Decimal
 from sqlalchemy import select
 
 from ..extensions import db
-from ..models import KitchenOrderStats, Order
+from ..models import KitchenOrderStats, Notification, Order
+from ..services import delivery as delivery_service
 
 log = logging.getLogger("handlers")
 
@@ -86,8 +87,30 @@ def handle_order_status_changed(payload: dict):
     row.last_event_at = datetime.now(timezone.utc)
     row.last_order_number = d.get("order_number")
 
+    # Side effect: order READY -> create delivery row (idempotent upsert)
+    if to == "READY" and frm != "READY":
+        order = db.session.get(Order, d["order_id"])
+        if order is not None:
+            delivery_service.create_delivery_for_order(order)
+
 
 kitchen_stats_handlers = {
     "order.created": handle_order_created,
     "order.status_changed": handle_order_status_changed,
+}
+
+# Same handlers + a dedicated dispatcher consumer name for independent scaling
+delivery_dispatch_handlers = dict(kitchen_stats_handlers)
+notification_handlers = {
+    "order.created": lambda p: db.session.add(Notification(
+        order_id=p["data"]["order_id"], channel="email",
+        template="order.created",
+        payload={"order_number": p["data"].get("order_number")},
+    )),
+    "order.status_changed": lambda p: db.session.add(Notification(
+        order_id=p["data"]["order_id"], channel="sms",
+        template=f"order.{p['data'].get('to_status','').lower()}",
+        payload={"order_number": p["data"].get("order_number"),
+                 "status": p["data"].get("to_status")},
+    )),
 }

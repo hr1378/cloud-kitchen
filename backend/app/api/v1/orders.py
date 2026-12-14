@@ -3,9 +3,9 @@ import logging
 from flask import Blueprint, jsonify, request
 
 from ...extensions import db
-from ...models import Order
+from ...models import IdempotencyKey, Order
 from ...services import auth as auth_service
-from ...services import order_service
+from ...services import order_service, rbac
 from ...services.order_service import OrderError
 from .serializers import order_json
 
@@ -34,11 +34,24 @@ def _customer_ref():
 
 @bp.post("")
 def checkout():
+    """Checkout with Idempotency-Key support: a retried request with the same
+    key returns the originally stored response instead of double-charging."""
+    idem_key = request.headers.get("Idempotency-Key")
     body = request.get_json(silent=True) or {}
+
+    if idem_key:
+        existing = db.session.get(IdempotencyKey, idem_key[:120])
+        if existing and existing.completed_at:
+            return existing.response_body, existing.response_status
+        if existing and not existing.completed_at:
+            # in-flight duplicate — tell client to back off
+            return jsonify({"error": {"code": "REQUEST_IN_FLIGHT", "message": "Duplicate request in progress"}}), 409
+
     kitchen_id = body.get("kitchen_id")
     lines = body.get("items") or []
     address = body.get("delivery_address") or {}
     notes = body.get("delivery_notes")
+    promo_code = body.get("promo_code")
     customer_ref = _customer_ref() or body.get("customer_ref") or "anonymous"
 
     if not kitchen_id:
@@ -50,6 +63,7 @@ def checkout():
         order = order_service.create_order(
             kitchen_id=int(kitchen_id), customer_ref=customer_ref,
             lines=lines, delivery_address=address, delivery_notes=notes,
+            promo_code=promo_code,
         )
     except OrderError as e:
         return _error(e)
@@ -57,7 +71,16 @@ def checkout():
         log.exception("checkout failed")
         return jsonify({"error": {"code": "INTERNAL", "message": "Checkout failed"}}), 500
 
-    return jsonify(order_json(order, include_payment=True)), 201
+    resp_body = order_json(order, include_payment=True)
+    status = 201
+    if idem_key:
+        db.session.add(IdempotencyKey(
+            key=idem_key[:120], endpoint="POST /orders",
+            response_status=status, response_body=resp_body,
+            completed_at=order.created_at,
+        ))
+        db.session.commit()
+    return resp_body, status
 
 
 @bp.post("/quote")
@@ -72,7 +95,7 @@ def quote():
         kitchen = db.session.get(Kitchen, int(kitchen_id))
         if kitchen is None:
             raise OrderError("KITCHEN_NOT_FOUND", "Kitchen not found", 404)
-        priced = order_service.price_cart(kitchen, body.get("items") or [])
+        priced = order_service.price_cart(kitchen, body.get("items") or [], body.get("promo_code"))
     except OrderError as e:
         return _error(e)
     return jsonify({
@@ -88,6 +111,9 @@ def quote():
 def get_order(order_id):
     order = order_service.get_order(order_id)
     if order is None:
+        return jsonify({"error": {"code": "ORDER_NOT_FOUND", "message": "Order not found"}}), 404
+    if not rbac.order_belongs_to_customer(order):
+        # IDOR protection: don't reveal existence to unauthorized users
         return jsonify({"error": {"code": "ORDER_NOT_FOUND", "message": "Order not found"}}), 404
     return jsonify(order_json(order, include_events=True, include_payment=True))
 
@@ -106,11 +132,15 @@ def list_orders():
 @bp.post("/<int:order_id>/cancel")
 def cancel_order(order_id):
     body = request.get_json(silent=True) or {}
+    order = order_service.get_order(order_id)
+    if order is None or not rbac.order_belongs_to_customer(order):
+        return jsonify({"error": {"code": "ORDER_NOT_FOUND", "message": "Order not found"}}), 404
+    user = rbac.current_user()
     try:
         order = order_service.transition_order(
             order_id,
             "CANCELLED",
-            actor="customer",
+            actor=user.email if user else "customer",
             expected_version=body.get("version"),
             note=body.get("reason"),
         )
@@ -127,7 +157,10 @@ def transition(order_id):
     """
     body = request.get_json(silent=True) or {}
     to_status = (body.get("to_status") or "").upper()
-    actor = body.get("actor") or request.headers.get("X-Actor") or "system"
+    user = rbac.current_user()
+    if user is None or user.role == "customer":
+        return jsonify({"error": {"code": "FORBIDDEN", "message": "Kitchen/admin role required"}}), 403
+    actor = f"{user.role}:{user.email}"
     if not to_status:
         return jsonify({"error": {"code": "VALIDATION", "message": "to_status required"}}), 400
     try:
@@ -145,6 +178,9 @@ def transition(order_id):
 
 @bp.get("/kitchen/<int:kitchen_id>/queue")
 def kitchen_queue(kitchen_id):
+    user = rbac.current_user()
+    if user is None or user.role == "customer":
+        return jsonify({"error": {"code": "FORBIDDEN", "message": "Kitchen/admin role required"}}), 403
     statuses = request.args.get("status")
     status_list = [s.strip().upper() for s in statuses.split(",")] if statuses else None
     orders = order_service.list_kitchen_queue(kitchen_id, status_list)

@@ -1,0 +1,422 @@
+openapi: 3.0.3
+info:
+  title: Cloud Kitchen API
+  version: 1.0.0
+  description: |
+    Cloud kitchen platform API. Uniform error shape:
+    `{"error": {"code": "STRING_CODE", "message": "human readable"}}`.
+    Auth: `Authorization: Bearer <token>` from `/auth/login` or `/auth/register`.
+    Roles: `customer`, `kitchen_operator`, `delivery_partner`, `admin`.
+servers:
+  - url: http://localhost:8000/api/v1
+    description: local dev
+
+tags: [auth, catalog, orders, realtime, search, delivery, admin]
+
+paths:
+  /auth/register:
+    post:
+      tags: [auth]
+      summary: Create account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: {type: string, format: email}
+                password: {type: string, minLength: 8}
+      responses:
+        '201': {description: '{token, user}'}
+        '409': {$ref: '#/components/responses/Conflict'}
+
+  /auth/login:
+    post:
+      tags: [auth]
+      summary: Login (rate limited 10/5min/IP)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: {type: string}
+                password: {type: string}
+      responses:
+        '200': {description: '{token, user{id,email,role}}'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+
+  /auth/logout:
+    post:
+      tags: [auth]
+      summary: Revoke current token
+      security: [{bearer: []}]
+      responses: {'200': {description: ok}}
+
+  /auth/me:
+    get:
+      tags: [auth]
+      security: [{bearer: []}]
+      responses: {'200': {description: '{user}'}, '401': {$ref: '#/components/responses/Unauthorized'}}
+
+  /kitchens:
+    get:
+      tags: [catalog]
+      summary: List open kitchens
+      responses: {'200': {description: '{kitchens[]}'}}
+
+  /kitchens/{id}:
+    get:
+      tags: [catalog]
+      parameters: [{name: id, in: path, required: true, schema: {type: integer}}]
+      responses: {'200': {description: Kitchen}, '404': {$ref: '#/components/responses/NotFound'}}
+
+  /menus/kitchens/{id}:
+    get:
+      tags: [catalog]
+      summary: Kitchen menu tree (categories → items → option groups)
+      parameters: [{name: id, in: path, required: true, schema: {type: integer}}]
+      responses: {'200': {description: Menu}}
+
+  /orders/quote:
+    post:
+      tags: [orders]
+      summary: Price a cart without creating an order
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CartRequest'}
+      responses:
+        '200': {description: '{subtotal, discount_amount, delivery_fee, tax_amount, total, currency}'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+
+  /orders:
+    post:
+      tags: [orders]
+      summary: Checkout (idempotent via Idempotency-Key header)
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema: {type: string, maxLength: 120}
+          description: Replay-safe key; retries return the stored response.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/CartRequest'
+                - type: object
+                  properties:
+                    promo_code: {type: string}
+                    delivery_notes: {type: string}
+      responses:
+        '201': {description: Order + payment}
+        '409': {description: 'REQUEST_IN_FLIGHT or VERSION_CONFLICT'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+    get:
+      tags: [orders]
+      summary: List own orders (customer_ref or Bearer auth)
+      parameters:
+        - {name: customer_ref, in: query, schema: {type: string}}
+        - {name: limit, in: query, schema: {type: integer, default: 20}}
+        - {name: offset, in: query, schema: {type: integer, default: 0}}
+      responses: {'200': {description: '{orders[]}'}}
+
+  /orders/{id}:
+    get:
+      tags: [orders]
+      summary: Order detail (owner or staff only — IDOR → 404)
+      security: [{bearer: []}]
+      parameters: [{name: id, in: path, required: true, schema: {type: integer}}]
+      responses: {'200': {description: Order}, '404': {$ref: '#/components/responses/NotFound'}}
+
+  /orders/{id}/cancel:
+    post:
+      tags: [orders]
+      summary: Cancel order (refund + restock; owner or staff)
+      security: [{bearer: []}]
+      parameters: [{name: id, in: path, required: true, schema: {type: integer}}]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                version: {type: integer, description: optimistic lock}
+                reason: {type: string}
+      responses: {'200': {description: Order}, '409': {$ref: '#/components/responses/Conflict'}}
+
+  /orders/{id}/transition:
+    post:
+      tags: [orders]
+      summary: Advance order state (kitchen_operator/admin only)
+      security: [{bearer: []}]
+      parameters: [{name: id, in: path, required: true, schema: {type: integer}}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [to_status]
+              properties:
+                to_status:
+                  type: string
+                  enum: [CONFIRMED, PREPARING, READY, OUT_FOR_DELIVERY, DELIVERED, CANCELLED, FAILED]
+                version: {type: integer}
+                note: {type: string}
+      responses:
+        '200': {description: Order}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+
+  /orders/kitchen/{id}/queue:
+    get:
+      tags: [orders]
+      summary: Kitchen prep queue (kitchen_operator/admin)
+      security: [{bearer: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer}}
+        - {name: status, in: query, schema: {type: string}, description: 'comma-separated filter'}
+      responses: {'200': {description: '{orders[]}'}, '403': {$ref: '#/components/responses/Forbidden'}}
+
+  /stream/orders/{id}:
+    get:
+      tags: [realtime]
+      summary: SSE order tracking (owner token/customer_ref or staff)
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer}}
+        - {name: token, in: query, schema: {type: string}, description: 'for EventSource (no headers)'}
+        - {name: customer_ref, in: query, schema: {type: string}}
+      responses: {'200': {description: 'text/event-stream: snapshot, order_event, event, ping'}}
+
+  /stream/kitchens/{id}:
+    get:
+      tags: [realtime]
+      summary: SSE kitchen queue (staff only)
+      security: [{bearer: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer}}
+        - {name: token, in: query, schema: {type: string}}
+      responses: {'200': {description: 'text/event-stream: queue snapshots'}}
+
+  /search:
+    get:
+      tags: [search]
+      summary: Search menu items + kitchens
+      parameters:
+        - {name: q, in: query, schema: {type: string}}
+        - {name: diet, in: query, schema: {type: string}, description: 'vegetarian|vegan|gluten-free|spicy'}
+        - {name: cuisine, in: query, schema: {type: string}}
+        - {name: min_price, in: query, schema: {type: number}}
+        - {name: max_price, in: query, schema: {type: number}}
+        - {name: limit, in: query, schema: {type: integer, default: 20}}
+        - {name: offset, in: query, schema: {type: integer, default: 0}}
+      responses: {'200': {description: '{items[], kitchens[]}'}}
+
+  /search/kitchens/near:
+    get:
+      tags: [search]
+      summary: Kitchens covering a point (haversine vs service_radius_km)
+      parameters:
+        - {name: lat, in: query, required: true, schema: {type: number}}
+        - {name: lng, in: query, required: true, schema: {type: number}}
+        - {name: radius_km, in: query, schema: {type: number, default: 10}}
+      responses: {'200': {description: '{kitchens[] with distance_km}'}}
+
+  /delivery/unassigned:
+    get:
+      tags: [delivery]
+      summary: Dispatch queue (kitchen_operator/admin)
+      security: [{bearer: []}]
+      responses: {'200': {description: '{deliveries[]}'}, '403': {$ref: '#/components/responses/Forbidden'}}
+
+  /delivery/deliveries/{id}/assign:
+    post:
+      tags: [delivery]
+      summary: Assign delivery to partner (dispatch)
+      security: [{bearer: []}]
+      parameters: [{name: id, in: path, required: true, schema: {type: integer}}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [partner_id], properties: {partner_id: {type: integer}}}
+      responses: {'200': {description: Delivery}, '409': {$ref: '#/components/responses/Conflict'}}
+
+  /delivery/partners/me/deliveries:
+    get:
+      tags: [delivery]
+      summary: Partner's active deliveries
+      security: [{bearer: []}]
+      responses: {'200': {description: '{deliveries[]}'}}
+
+  /delivery/deliveries/{id}/claim:
+    post:
+      tags: [delivery]
+      summary: Partner claims unassigned delivery (race-safe)
+      security: [{bearer: []}]
+      parameters: [{name: id, in: path, required: true, schema: {type: integer}}]
+      responses: {'200': {description: Delivery}, '409': {$ref: '#/components/responses/Conflict'}}
+
+  /delivery/deliveries/{id}/transition:
+    post:
+      tags: [delivery]
+      summary: Partner delivery transition (ASSIGNED→PICKED_UP→DELIVERED)
+      security: [{bearer: []}]
+      parameters: [{name: id, in: path, required: true, schema: {type: integer}}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [to_status]
+              properties: {to_status: {type: string, enum: [ASSIGNED, PICKED_UP, DELIVERED, CANCELLED, UNASSIGNED]}}
+      responses: {'200': {description: Delivery}, '403': {$ref: '#/components/responses/Forbidden'}}
+
+  /admin/users:
+    get:
+      tags: [admin]
+      summary: List users (admin)
+      security: [{bearer: []}]
+      responses: {'200': {description: '{users[]}'}, '403': {$ref: '#/components/responses/Forbidden'}}
+
+  /admin/users/{id}/role:
+    post:
+      tags: [admin]
+      summary: Set user role (admin, audited)
+      security: [{bearer: []}]
+      parameters: [{name: id, in: path, required: true, schema: {type: integer}}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [role], properties: {role: {type: string, enum: [customer, kitchen_operator, delivery_partner, admin]}}}
+      responses: {'200': {description: ok}}
+
+  /admin/partners:
+    get:
+      tags: [admin]
+      summary: List delivery partners
+      security: [{bearer: []}]
+      responses: {'200': {description: '{partners[]}'}}
+    post:
+      tags: [admin]
+      summary: Create partner profile
+      security: [{bearer: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: {type: string}
+                phone: {type: string}
+                vehicle: {type: string}
+                user_id: {type: integer}
+                max_concurrent_deliveries: {type: integer, default: 3}
+      responses: {'201': {description: Partner}}
+
+  /admin/events/dead-letters:
+    get:
+      tags: [admin]
+      summary: DLQ listing
+      security: [{bearer: []}]
+      parameters:
+        - {name: pending, in: query, schema: {type: boolean, default: true}}
+        - {name: limit, in: query, schema: {type: integer, default: 50}}
+      responses: {'200': {description: '{dead_letters[]}'}}
+
+  /admin/events/dead-letters/{id}/replay:
+    post:
+      tags: [admin]
+      summary: Replay a dead letter (audited)
+      security: [{bearer: []}]
+      parameters: [{name: id, in: path, required: true, schema: {type: integer}}]
+      responses: {'200': {description: '{ok, replayed}'}}
+
+  /admin/events/lag:
+    get:
+      tags: [admin]
+      summary: Consumer lag + unpublished outbox count
+      security: [{bearer: []}]
+      responses: {'200': {description: '{unpublished_outbox, consumers[]}'}}
+
+  /admin/kitchens/{id}/stats:
+    get:
+      tags: [admin]
+      summary: Kitchen stats read model (CQRS projection)
+      security: [{bearer: []}]
+      parameters: [{name: id, in: path, required: true, schema: {type: integer}}]
+      responses: {'200': {description: KitchenOrderStats}}
+
+  /healthz:
+    get: {tags: [ops], summary: Liveness, responses: {'200': {description: ok}}}
+  /readyz:
+    get: {tags: [ops], summary: Readiness (db+redis), responses: {'200': {description: ok}, '503': {description: degraded}}}
+  /metrics:
+    get: {tags: [ops], summary: RED metrics (Prometheus text), responses: {'200': {description: text}}}
+
+components:
+  securitySchemes:
+    bearer: {type: http, scheme: bearer}
+  schemas:
+    CartRequest:
+      type: object
+      required: [kitchen_id, items, delivery_address]
+      properties:
+        kitchen_id: {type: integer}
+        customer_ref: {type: string, description: 'anonymous ref for guests'}
+        delivery_address:
+          type: object
+          required: [line1]
+          properties:
+            line1: {type: string}
+            line2: {type: string}
+            city: {type: string}
+            zip: {type: string}
+            lat: {type: number}
+            lng: {type: number}
+        items:
+          type: array
+          items:
+            type: object
+            required: [menu_item_id, quantity]
+            properties:
+              menu_item_id: {type: integer}
+              quantity: {type: integer, minimum: 1}
+              notes: {type: string}
+              options:
+                type: array
+                items:
+                  type: object
+                  required: [group_id, option_id]
+                  properties:
+                    group_id: {type: integer}
+                    option_id: {type: integer}
+  responses:
+    Unauthorized: {description: '{"error":{"code":"UNAUTHORIZED"}}', content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    Forbidden: {description: '{"error":{"code":"FORBIDDEN"}}', content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    NotFound: {description: '{"error":{"code":"NOT_FOUND"}}', content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    Conflict: {description: '{"error":{"code":"CONFLICT|VERSION_CONFLICT|INVALID_STATE"}}', content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    RateLimited: {description: '{"error":{"code":"RATE_LIMITED"}}', content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    Unprocessable: {description: '{"error":{"code":"VALIDATION|OUT_OF_STOCK|PROMO_*"}}', content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code: {type: string}
+            message: {type: string}

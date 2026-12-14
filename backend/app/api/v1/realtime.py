@@ -13,12 +13,13 @@ import queue
 import threading
 import time
 
-from flask import Blueprint, Response, current_app, stream_with_context
+from flask import Blueprint, Response, current_app, jsonify, request, stream_with_context
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from ...extensions import db, get_redis
 from ...models import Order
+from ...services import rbac
 from ...services.events import ORDER_EVENTS_CHANNEL
 from .serializers import order_event_json, order_json
 
@@ -146,8 +147,24 @@ def _stream(order_id: int | None, kitchen_id: int | None):
         db.session.remove()
 
 
+def _stream_forbidden():
+    return jsonify({"error": {"code": "FORBIDDEN", "message": "Not authorized for this stream"}}), 403
+
+
 @bp.get("/orders/<int:order_id>")
 def order_stream(order_id):
+    order = db.session.get(Order, order_id)
+    if order is None:
+        return jsonify({"error": {"code": "ORDER_NOT_FOUND", "message": "Order not found"}}), 404
+    user = rbac.current_user()
+    if user is not None:
+        if not rbac.order_belongs_to_customer(order):
+            return _stream_forbidden()
+    else:
+        # guests: EventSource can't send headers — match customer_ref param
+        ref = request.args.get("customer_ref") or request.headers.get("X-Customer-Ref")
+        if ref != order.customer_ref:
+            return _stream_forbidden()
     return Response(
         stream_with_context(_stream(order_id=order_id, kitchen_id=None)),
         mimetype="text/event-stream",
@@ -157,6 +174,9 @@ def order_stream(order_id):
 
 @bp.get("/kitchens/<int:kitchen_id>")
 def kitchen_stream(kitchen_id):
+    user = rbac.current_user()
+    if user is None or user.role == "customer":
+        return _stream_forbidden()
     return Response(
         stream_with_context(_stream(order_id=None, kitchen_id=kitchen_id)),
         mimetype="text/event-stream",

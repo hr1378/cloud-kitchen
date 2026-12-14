@@ -22,7 +22,7 @@ from sqlalchemy.orm import selectinload
 from ..extensions import db
 from ..models import (
     ItemOptionGroup, Kitchen, MenuItem, Order, OrderEvent, OrderItem, Payment,
-    ORDER_TRANSITIONS, TERMINAL_STATUSES,
+    Promotion, ORDER_TRANSITIONS, TERMINAL_STATUSES,
 )
 from . import events
 from . import payments
@@ -49,7 +49,39 @@ def _order_number() -> str:
 
 # ---------- Pricing ----------
 
-def price_cart(kitchen: Kitchen, lines: list[dict]) -> dict:
+def find_promotion(code: str) -> Promotion | None:
+    return db.session.scalar(
+        select(Promotion).where(Promotion.code == code.strip().upper())
+    )
+
+
+def _promo_discount(promo: Promotion, subtotal: Decimal) -> Decimal:
+    """Validate promo against subtotal/window/usage; return discount amount."""
+    now = _utcnow()
+    if not promo.is_active:
+        raise OrderError("PROMO_INACTIVE", "Promotion is not active", 422)
+    if promo.starts_at and promo.starts_at > now:
+        raise OrderError("PROMO_NOT_STARTED", "Promotion has not started yet", 422)
+    if promo.ends_at and promo.ends_at < now:
+        raise OrderError("PROMO_EXPIRED", "Promotion has expired", 422)
+    if promo.max_uses is not None and promo.used_count >= promo.max_uses:
+        raise OrderError("PROMO_EXHAUSTED", "Promotion usage limit reached", 422)
+    if subtotal < promo.min_subtotal:
+        raise OrderError(
+            "PROMO_MIN_SUBTOTAL",
+            f"Promotion requires subtotal >= {promo.min_subtotal}",
+            422,
+        )
+    if promo.percent_off is not None:
+        discount = (subtotal * promo.percent_off / Decimal("100")).quantize(Decimal("0.01"))
+    else:
+        discount = promo.fixed_amount
+    if promo.max_discount is not None:
+        discount = min(discount, promo.max_discount)
+    return min(discount, subtotal)  # never discount below zero
+
+
+def price_cart(kitchen: Kitchen, lines: list[dict], promo_code: str | None = None) -> dict:
     """Validate cart lines against live menu data and compute totals.
 
     Each line: {"menu_item_id": int, "quantity": int,
@@ -140,8 +172,19 @@ def price_cart(kitchen: Kitchen, lines: list[dict]) -> dict:
     delivery_fee = kitchen.delivery_fee.quantize(Decimal("0.01"))
     # MVP: flat tax rate from config; replace with per-jurisdiction engine later.
     tax_rate = Decimal(current_app.config.get("TAX_RATE", "0.08"))
-    tax_amount = ((subtotal) * tax_rate).quantize(Decimal("0.01"))
-    total = subtotal + delivery_fee + tax_amount
+
+    discount = Decimal("0.00")
+    promo = None
+    if promo_code:
+        promo = find_promotion(promo_code)
+        if promo is None:
+            raise OrderError("PROMO_NOT_FOUND", "Invalid promotion code", 422)
+        discount = _promo_discount(promo, subtotal)
+
+    # Tax applies to the discounted merchandise subtotal (delivery untaxed in MVP)
+    taxable = max(subtotal - discount, Decimal("0.00"))
+    tax_amount = (taxable * tax_rate).quantize(Decimal("0.01"))
+    total = subtotal - discount + delivery_fee + tax_amount
 
     if subtotal < kitchen.min_order_amount:
         raise OrderError(
@@ -154,6 +197,8 @@ def price_cart(kitchen: Kitchen, lines: list[dict]) -> dict:
         "lines": priced_lines,
         "subtotal": subtotal,
         "delivery_fee": delivery_fee,
+        "discount_amount": discount,
+        "promo_code": promo.code if promo else None,
         "tax_amount": tax_amount,
         "total": total,
         "currency": "USD",
@@ -163,7 +208,8 @@ def price_cart(kitchen: Kitchen, lines: list[dict]) -> dict:
 # ---------- Checkout ----------
 
 def create_order(kitchen_id: int, customer_ref: str, lines: list[dict],
-                 delivery_address: dict, delivery_notes: str | None = None) -> Order:
+                 delivery_address: dict, delivery_notes: str | None = None,
+                 promo_code: str | None = None) -> Order:
     kitchen = db.session.get(Kitchen, kitchen_id)
     if kitchen is None:
         raise OrderError("KITCHEN_NOT_FOUND", "Kitchen not found", 404)
@@ -180,7 +226,7 @@ def create_order(kitchen_id: int, customer_ref: str, lines: list[dict],
     if active >= kitchen.max_concurrent_orders:
         raise OrderError("KITCHEN_AT_CAPACITY", "Kitchen is at capacity right now; try again shortly", 503)
 
-    priced = price_cart(kitchen, lines)
+    priced = price_cart(kitchen, lines, promo_code)
 
     order = Order(
         order_number=_order_number(),
@@ -192,6 +238,7 @@ def create_order(kitchen_id: int, customer_ref: str, lines: list[dict],
         subtotal=priced["subtotal"],
         delivery_fee=priced["delivery_fee"],
         tax_amount=priced["tax_amount"],
+        discount_amount=priced["discount_amount"],
         total=priced["total"],
         currency=priced["currency"],
         estimated_ready_at=_utcnow() + timedelta(minutes=kitchen.avg_prep_minutes),
@@ -227,6 +274,19 @@ def create_order(kitchen_id: int, customer_ref: str, lines: list[dict],
         if res.rowcount == 0:
             db.session.rollback()
             raise OrderError("OUT_OF_STOCK", f"'{pl['name']}' just sold out", 409)
+
+    # Consume one promo use — guarded UPDATE prevents overshoot of max_uses
+    if priced.get("promo_code"):
+        promo = find_promotion(priced["promo_code"])
+        res = db.session.execute(
+            update(Promotion)
+            .where(Promotion.id == promo.id)
+            .where((Promotion.max_uses.is_(None)) | (Promotion.used_count < Promotion.max_uses))
+            .values(used_count=Promotion.used_count + 1)
+        )
+        if res.rowcount == 0:
+            db.session.rollback()
+            raise OrderError("PROMO_EXHAUSTED", "Promotion usage limit reached", 422)
 
     # Mock payment capture
     try:
@@ -308,6 +368,13 @@ def transition_order(order_id: int, to_status: str, actor: str,
     if to_status == "CANCELLED":
         order.cancelled_reason = note
         _handle_cancellation(order)
+
+    if to_status == "READY" and from_status != "READY":
+        # Same-transaction side effect: order READY => delivery enters dispatch.
+        # The kitchen-stats consumer calls the same idempotent function as a
+        # backstop if this path ever changes.
+        from . import delivery as delivery_service
+        delivery_service.create_delivery_for_order(order)
 
     _record_event(order, from_status, to_status, actor, note=note, payload=payload)
     events.emit(

@@ -4,6 +4,7 @@ from flask_migrate import Migrate
 
 from .config import Config
 from .extensions import db, migrate, get_redis
+from .middleware import rate_limit_login, register_middleware
 from .models import *  # noqa: F401,F403 — register models for migrations
 
 
@@ -15,9 +16,16 @@ def create_app(config_object=Config):
     db.init_app(app)
     migrate.init_app(app, db)
     CORS(app, origins=app.config["CORS_ORIGINS"])
+    register_middleware(app)
 
     from .api.v1 import api_v1_bp
     app.register_blueprint(api_v1_bp, url_prefix="/api/v1")
+
+    # Rate-limit credential endpoints
+    from .api.v1 import auth as auth_api
+    app.view_functions["api_v1.auth.login"] = rate_limit_login(
+        app.view_functions["api_v1.auth.login"]
+    )
 
     @app.get("/health")
     def health():
