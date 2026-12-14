@@ -21,6 +21,7 @@ from werkzeug.security import generate_password_hash
 from app.services import order_service
 
 
+
 def add_menu(kitchen, categories):
     for ci, (cname, items) in enumerate(categories):
         cat = MenuCategory(kitchen_id=kitchen.id, name=cname, sort_order=ci)
