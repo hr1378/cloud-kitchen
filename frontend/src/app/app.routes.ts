@@ -8,9 +8,11 @@ import { LoginComponent } from './login/login.component';
 import { SearchComponent } from './search/search.component';
 import { PartnerComponent } from './partner/partner.component';
 import { AdminComponent } from './admin/admin.component';
+import { RestaurantsComponent } from './restaurants/restaurants.component';
 
 export const routes: Routes = [
   { path: '', component: KitchensComponent },
+  { path: 'restaurants', component: RestaurantsComponent },
   { path: 'login', component: LoginComponent },
   { path: 'search', component: SearchComponent },
   { path: 'partner', component: PartnerComponent },

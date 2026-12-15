@@ -1,7 +1,15 @@
 """API-level tests: auth, RBAC, object authz, idempotency, search."""
 
+import base64
+import io
+
 from conftest import login, make_user, order_body
 from app.extensions import db
+
+# 1x1 red PNG
+PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+)
 
 
 def test_register_login_me(client):
@@ -84,14 +92,60 @@ def test_role_assignment_is_audited(client, app):
 
 
 def test_kitchen_queue_requires_staff(client, app, kitchen):
-    make_user(app, "cook@example.com", role="kitchen_operator")
+    kid = kitchen["kitchen"]
+    # a second kitchen the operator is NOT assigned to
+    with app.app_context():
+        from decimal import Decimal
+        from app.models import Brand, Kitchen
+        b = Brand(name="OtherBrand", slug=f"ob-{Brand.query.count()}")
+        db.session.add(b)
+        db.session.flush()
+        k2 = Kitchen(brand_id=b.id, name="Other Kitchen", slug=f"ok-{Kitchen.query.count()}",
+                     address="2 Test St", delivery_fee=Decimal("0"),
+                     min_order_amount=Decimal("0"))
+        db.session.add(k2)
+        db.session.commit()
+        kid2 = k2.id
+    # operator assigned to this kitchen -> allowed
+    make_user(app, "cook@example.com", role="kitchen_operator", kitchen_id=kid)
+    # operator assigned to a different kitchen -> denied
+    make_user(app, "othercook@example.com", role="kitchen_operator", kitchen_id=kid2)
     make_user(app, "cust@example.com", role="customer")
     hc = login(client, "cook@example.com")
+    ho = login(client, "othercook@example.com")
     hu = login(client, "cust@example.com")
-    kid = kitchen["kitchen"]
     assert client.get(f"/api/v1/orders/kitchen/{kid}/queue", headers=hc).status_code == 200
+    assert client.get(f"/api/v1/orders/kitchen/{kid}/queue", headers=ho).status_code == 403
     assert client.get(f"/api/v1/orders/kitchen/{kid}/queue", headers=hu).status_code == 403
     assert client.get(f"/api/v1/orders/kitchen/{kid}/queue").status_code == 403
+
+
+def test_item_image_upload_rbac_and_svg_fallback(client, app, kitchen):
+    kid, iid = kitchen["kitchen"], kitchen["item"]
+    url = f"/api/v1/menus/kitchens/{kid}/items/{iid}/image"
+    make_user(app, "photo-owner@example.com", role="kitchen_operator", kitchen_id=kid)
+    make_user(app, "photo-cust@example.com", role="customer")
+    ho = login(client, "photo-owner@example.com")
+    hu = login(client, "photo-cust@example.com")
+
+    def upload():
+        return {"file": (io.BytesIO(PNG), "dish.png")}
+
+    # customer cannot upload
+    assert client.post(url, data=upload(), content_type="multipart/form-data",
+                       headers=hu).status_code == 403
+    # owner uploads -> custom path
+    r = client.post(url, data=upload(), content_type="multipart/form-data", headers=ho)
+    assert r.status_code == 200
+    assert r.get_json()["image_url"].startswith("/static/uploads/")
+    # reset -> keyword-matched SVG fallback
+    r = client.delete(url, headers=ho)
+    assert r.status_code == 200
+    assert r.get_json()["image_url"].startswith("/static/food/")
+    # bad extension rejected
+    bad = {"file": (io.BytesIO(b"not an image"), "dish.txt")}
+    assert client.post(url, data=bad, content_type="multipart/form-data",
+                       headers=ho).status_code == 400
 
 
 def test_search_and_geo(client, kitchen, app):

@@ -1,0 +1,105 @@
+SYSTEM DESIGN — CONCEPTS NOT YET COVERED / HONEST GAPS
+=====================================================
+Cloud Kitchen Platform — design concepts/patterns NOT yet applied
+(Reframed: which ideas are missing, not just which features)
+
+1. PAYMENT INTEGRATION (bounded-context gap)
+--------------------------------------------
+- payments.py is a stub — no real provider boundary exists yet
+- Missing concepts: payment authorization/capture split, webhook
+  ingestion with signature verification, idempotent webhook handling,
+  payment state machine (authorized -> captured -> refunded ->
+  chargeback), reconciliation, PCI-scoped tokenization
+- Design debt: order flow currently assumes money movement is free —
+  the saga/compensation logic (cancel -> refund) exists but is mocked
+- Blocked downstream: disputes, partial refunds, promo-vs-payment
+  edge cases, stored payment methods
+
+2. NOTIFICATION DELIVERY (async side-effects, unfinished)
+---------------------------------------------------------
+- The *pattern* exists (event -> consumer -> notification outbox ->
+  retry loop) but the terminal delivery is stubbed
+- Missing: actual channel adapters (SES/FCM/Twilio), delivery receipts,
+  channel fallback (push -> SMS -> email), user notification prefs,
+  template/rendering layer
+- Gap between "recorded intent to notify" and "user was notified"
+
+3. FINE-GRAINED AUTHORIZATION (RBAC -> ABAC/resource-scoping)
+-------------------------------------------------------------
+- Current model: role checks only (customer/operator/partner/admin)
+- Missing concept: resource-level scoping — kitchen_operator should be
+  bound to specific kitchen_id(s); today operators see ALL kitchens'
+  queues (privilege is role-wide, not resource-scoped)
+- No org/tenant isolation layer — multi-kitchen brands can't be
+  separated
+- Token lifecycle gaps: no refresh rotation, no revocation list,
+  stateless JWT only; no MFA, OAuth, password reset, session management
+- Next step conceptually: attribute-based access control (ABAC) or
+  scoped roles (operator@kitchen:X)
+
+4. DATA LAYER SCALING
+---------------------
+- Single Postgres primary — no read replica routing (CQRS read model
+  exists but reads still hit primary)
+- No table partitioning — outbox_events / order history grow unbounded;
+  retention/archival strategy absent
+- No PostGIS — geo queries use haversine math; fine now, wrong at scale
+  (no index-assisted radius search, no polygon queries)
+- No PgBouncer/connection-pooler guidance; pool sizing is a guess
+- No sharding/partitioning strategy for hot tables (orders, events)
+
+5. OBSERVABILITY DEPTH
+----------------------
+- Metrics endpoint exists but is custom — no Prometheus exporter, no
+  OpenTelemetry tracing, no span propagation API -> workers -> DB
+- No SLO/SLI definitions, no alerting rules wired to a pager
+- No request-id/correlation-id propagation through the event pipeline
+  (can you trace one order from HTTP -> outbox -> consumer -> stats?)
+- No dashboards; capacity.md is arithmetic, not measured baselines
+
+6. RESILIENCE ENGINEERING
+-------------------------
+- No chaos testing — failure modes are reasoned about, not injected
+- No load-test baselines (k6 etc.) — capacity numbers are estimates
+- No circuit breakers / bulkheads on downstream calls (moot until real
+  providers exist, but the pattern isn't in place)
+- Redis is SPOF for pub/sub fan-out — no Sentinel/Cluster, no
+  degraded-mode design if Redis dies (what happens to SSE wakeups?
+  outbox relay? rate limits?)
+- No multi-region / DR plan; RPO/RTO undefined
+
+7. INFRASTRUCTURE AS CODE & DELIVERY PIPELINE
+---------------------------------------------
+- GCP deploy is a manual runbook (deployment-gcp.md), not reproducible
+  infra — no Terraform/CDK
+- No CI/CD pipeline in repo — no automated test/build/deploy gate
+- No environment strategy: dev/staging/prod config separation,
+  promotion policy, secrets management beyond env vars
+- No GitOps / drift detection
+
+8. DOMAIN FEATURES NOT YET MODELED
+----------------------------------
+- Time as a first-class concept: no scheduled orders, pickup slots,
+  delivery windows, prep-time estimates, dynamic ETAs
+- Social/proof layer: ratings, reviews, favorites, reorder,
+  recommendations — no collaborative filtering or even simple
+  popularity ranking
+- Inventory depth: daily_stock_limit only — no multi-warehouse stock,
+  ingredient-level BOM, supplier ordering, waste tracking
+- Money depth: single currency, simple totals — no tax engine, multi-
+  currency, tipping, split payments, loyalty/wallet/stored cards
+- Cart is client-side only — no server cart, cross-device sync, or
+  abandoned-cart recovery hook
+- Driver tracking: partner portal is status-based — no GPS stream,
+  live map ETA, route optimization
+- Menu versioning: no seasonal menus, A/B menu tests, price history
+
+THE PATTERN BEHIND THE GAPS
+---------------------------
+The covered concepts are mostly *intra-service* reliability (outbox,
+idempotency, state machines, locking). What's missing is the next ring
+out: *inter-service* failure handling at real provider boundaries
+(payments, notifications, maps), *authorization at resource granularity*
+(ABAC), *data-tier elasticity* (replicas, partitioning, geo indexes),
+and *evidence* (tracing, load tests, IaC) that the design survives
+contact with production.

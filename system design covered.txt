@@ -1,0 +1,164 @@
+SYSTEM DESIGN — CONCEPTS COVERED
+===============================
+Cloud Kitchen Platform (multi-kitchen food ordering)
+Framed as design concepts/patterns, not a feature list.
+
+1. DISTRIBUTED SYSTEMS FUNDAMENTALS
+----------------------------------
+- Monorepo vs service decomposition trade-off: modular monolith API +
+  separately deployed worker processes (relay, consumers, scheduler)
+- Stateless API tier + stateful workers = horizontal scaling of request
+  path without duplicating background work
+- Local dev parity with prod topology via Docker Compose (Postgres,
+  Redis, relay, consumer) — same components, different wiring
+
+2. TRANSACTIONAL OUTBOX PATTERN (the core design piece)
+-------------------------------------------------------
+- Problem solved: dual-write problem — can't atomically write to DB and
+  publish to a message broker
+- Solution: write domain change + outbox_events row in ONE DB transaction;
+  a relay worker tails the outbox and publishes asynchronously
+- Guarantees: at-least-once delivery, no lost events on crash between
+  commit and publish
+- Event envelope design: {event_id, type, version, occurred_at,
+  ordering_key, data} — ordering_key preserves per-order sequencing
+- Bus abstraction: EVENT_BUS=redis (local pub/sub) vs gcp (Cloud Pub/Sub)
+  — same outbox, pluggable transport
+
+3. EVENT-DRIVEN ARCHITECTURE / CQRS
+-----------------------------------
+- Commands (order lifecycle) and queries (kitchen stats) separated:
+  consumers project events into a read model (kitchen_order_stats)
+- Read model can be rebuilt from the event stream (backfill tool) —
+  projections are disposable, source of truth is the DB + outbox
+- Fan-out: multiple independent consumers (kitchen-stats,
+  notifications) each maintain their own cursor — consumer groups
+  without broker-native group support
+
+4. CONSUMER RELIABILITY PATTERNS
+--------------------------------
+- Inbox dedup table: consumers record processed event_ids -> idempotent
+  consumers under at-least-once redelivery
+- Cursor-based progress tracking per consumer
+- Exponential backoff retry -> dead-letter queue after max attempts
+- DLQ as operational tool, not a graveyard: replay endpoint + lag
+  monitoring + runbooks for recovery
+- Backfill/rebuild path for projection repair
+
+5. STATE MACHINE DESIGN
+-----------------------
+- Explicit order lifecycle: PENDING -> CONFIRMED -> PREPARING -> READY ->
+  OUT_FOR_DELIVERY -> DELIVERED; CANCELLED/FAILED from non-terminal states
+- Transitions guarded server-side by role (RBAC) — clients can't skip
+  states or self-approve
+- Terminal-state semantics: DELIVERED completes order, CANCELLED triggers
+  compensating actions (refund + restock) in the same flow —
+  saga-like compensation without a saga framework
+
+6. CONCURRENCY CONTROL (three distinct mechanisms, each where it fits)
+---------------------------------------------------------------------
+- Optimistic locking: `version` column on orders — detect conflicts at
+  commit, retry/fail; good for low-contention aggregates
+- Pessimistic locking: SELECT ... FOR UPDATE on delivery claim —
+  correct choice for "exactly one winner" races (two partners, one job)
+- Guarded UPDATEs for stock: `UPDATE ... WHERE stock >= qty` — atomic
+  decrement without read-modify-write races
+- Idempotency-Key header on checkout — client retries can't double-order
+- Promotion max_uses guarded increment — same pattern for usage caps
+- Distributed locks via Redis (services/locks.py) for cross-process
+  mutual exclusion where DB locking doesn't reach
+- Lesson encoded in ADRs: when to use locks vs versioning vs guarded
+  writes — the interesting design decision, not just the mechanism
+
+7. PRICING / TRUST BOUNDARIES
+------------------------------
+- Server-side repricing at quote AND checkout — client-sent prices are
+  never trusted (price tampering is the default attack on cart APIs)
+- Option validation, promotion rules (min subtotal, usage window,
+  max uses) all enforced server-side at both quote and checkout —
+  quote is advisory, checkout is authoritative
+- Kitchen capacity check before accepting — admission control as a
+  first-class constraint, not an afterthought
+
+8. REALTIME ARCHITECTURE
+------------------------
+- SSE (Server-Sent Events) chosen over WebSockets: unidirectional
+  server->client pushes fit order tracking; simpler, HTTP-friendly,
+  auto-reconnect
+- Hybrid wakeup: Redis pub/sub for instant push + DB poll fallback —
+  correctness doesn't depend on the fast path
+- Per-entity streams: /stream/orders/:id, /stream/kitchens/:id —
+  scoped subscriptions, not a global firehose
+
+9. CACHING & RATE LIMITING
+--------------------------
+- Redis as multi-purpose infra: cache, distributed locks, rate-limit
+  counters, pub/sub transport — one dependency, several patterns
+- Rate limiting on auth endpoints (login) — brute-force defense at the
+  edge of the credential surface
+
+10. SEARCH / GEO
+----------------
+- Full-text search endpoint with filters (diet, cuisine)
+- Geo search via haversine on plain columns — pragmatic MVP choice;
+  PostGIS identified as the scaling path (documented gap, not hidden)
+- Honest trade-off documented: works now, indexes/partitioning needed
+  at scale
+
+11. SECURITY MODEL
+------------------
+- Bearer-token (JWT) auth: register/login/logout/me
+- RBAC: customer / kitchen_operator / delivery_partner / admin —
+  capability checks at the route layer
+- IDOR defense: order detail scoped to owner-or-staff, returns 404
+  (not 403) for non-owners — don't leak existence
+- Threat model documented proactively (docs/threat-model.md) with an
+  honest pre-production gap list
+
+12. OBSERVABILITY & OPERABILITY
+-------------------------------
+- Probe split: /healthz (liveness) vs /readyz (db+redis readiness) —
+  orchestrators can distinguish "alive" from "able to serve"
+- RED metrics endpoint (/metrics): rate, errors, duration
+- Operational runbooks for the failure modes that actually matter:
+  DLQ replay, stuck orders, broker outage, projection rebuild
+- Scheduler worker for time-based domain logic: order expiry, daily
+  stock resets, alerts — cron-as-a-service pattern
+- Capacity/workload estimates doc — designing for load before it hits
+
+13. API DESIGN
+--------------
+- Versioned REST (/api/v1), consistent error envelope
+  {"error":{"code","message"}}
+- OpenAPI contract as source of truth (docs/openapi.yaml)
+- ADRs capture *why*, not just *what*: outbox choice, locks vs
+  versioning, SSE vs WebSocket, payments deferral, search approach —
+  the decision record is the deliverable
+
+14. FRONTEND ARCHITECTURE
+-------------------------
+- Angular 22 standalone components + signals (modern Angular patterns)
+- Role-aware areas: customer (browse/search/cart/tracking), kitchen ops
+  queue, delivery partner portal, admin dashboard — same API, different
+  UX surfaces per actor
+- Client-side cart (documented gap: no server-side cart persistence)
+
+15. TESTING STRATEGY
+--------------------
+- Tests target the *invariants*, not the happy path: state machine
+  legality, optimistic-lock conflicts, stock-limit races, delivery
+  claim race under real threads, idempotent checkout, RBAC/IDOR
+- Concurrency tests with actual threads — the bugs that matter in
+  distributed systems are races, so races are what's tested
+
+KEY DESIGN TRADE-OFFS (the point of the exercise)
+-------------------------------------------------
+- Outbox adds latency + a relay component — bought guaranteed delivery
+- At-least-once + idempotent consumers — chose correctness over exactly-
+  once (which is impossible across DB+broker anyway)
+- SSE over WebSocket — chose simplicity; bidirectional wasn't needed
+- Haversine over PostGIS — chose speed-to-market; scaling path documented
+- Mock payments — boundary isolated to 2 functions so real provider is
+  a swap, not a rewrite
+- Monorepo + modular workers — chose operational simplicity over
+  microservice sprawl

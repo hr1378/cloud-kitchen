@@ -1,3 +1,7 @@
+from dotenv import load_dotenv
+
+load_dotenv()
+
 from flask import Flask
 from flask_cors import CORS
 from flask_migrate import Migrate
@@ -12,6 +16,7 @@ def create_app(config_object=Config):
     app = Flask(__name__)
     app.config.from_object(config_object)
     app.config.setdefault("TAX_RATE", "0.08")
+    app.config.setdefault("MAX_CONTENT_LENGTH", 8 * 1024 * 1024)
 
     db.init_app(app)
     migrate.init_app(app, db)

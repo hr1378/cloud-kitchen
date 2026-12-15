@@ -281,7 +281,11 @@ class User(TimestampMixin, db.Model):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     # RBAC: customer | kitchen_operator | delivery_partner | admin
     role: Mapped[str] = mapped_column(String(30), default="customer", nullable=False)
+    # kitchen_operator "owner" binding: which kitchen they manage.
+    # NULL = unassigned (cannot access any kitchen's staff surfaces).
+    kitchen_id: Mapped[int | None] = mapped_column(ForeignKey("kitchens.id"))
 
+    kitchen: Mapped["Kitchen | None"] = relationship()
     tokens: Mapped[list["AuthToken"]] = relationship(back_populates="user", cascade="all, delete-orphan")
 
     __table_args__ = (

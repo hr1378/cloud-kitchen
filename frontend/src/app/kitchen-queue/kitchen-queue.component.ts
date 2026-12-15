@@ -3,8 +3,9 @@ import { CommonModule } from '@angular/common';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { Subscription } from 'rxjs';
 import { ApiService } from '../core/api.service';
+import { AuthService } from '../core/auth.service';
 import { SseService } from '../core/sse.service';
-import { NEXT_STATUS, Order } from '../core/models';
+import { Kitchen, MenuItem, NEXT_STATUS, Order } from '../core/models';
 
 interface QueueMessage {
   type: string;
@@ -53,6 +54,40 @@ const STATUS_ORDER = ['PENDING', 'CONFIRMED', 'PREPARING', 'READY', 'OUT_FOR_DEL
       }
     </div>
 
+    @if (canManagePhotos()) {
+      <section class="photos">
+        <h2>Dish photos
+          <button class="link-btn" (click)="togglePhotos()">{{ showPhotos() ? 'Hide' : 'Manage' }}</button>
+        </h2>
+        @if (showPhotos()) {
+          @if (menuLoading()) { <p class="muted">Loading menu…</p> }
+          @if (menuError()) { <p class="error">{{ menuError() }}</p> }
+          @for (cat of menu()?.categories ?? []; track cat.id) {
+            <h3 class="cat">{{ cat.name }}</h3>
+            <div class="photo-grid">
+              @for (item of cat.items; track item.id) {
+                <div class="photo-card">
+                  <img [src]="imgUrl(item.image_url)" [alt]="item.name" loading="lazy" />
+                  <div class="photo-name">{{ item.name }}</div>
+                  <div class="photo-actions">
+                    <label class="upload-btn" [class.busy]="photoBusy() === item.id">
+                      {{ photoBusy() === item.id ? 'Uploading…' : 'Upload' }}
+                      <input type="file" accept="image/png,image/jpeg,image/webp,image/gif"
+                             hidden (change)="onFile(item, $event)" />
+                    </label>
+                    @if (isCustom(item)) {
+                      <button (click)="resetPhoto(item)" [disabled]="photoBusy() === item.id">Reset</button>
+                    }
+                  </div>
+                  @if (photoMsg()[item.id]; as m) { <div class="muted small">{{ m }}</div> }
+                </div>
+              }
+            </div>
+          }
+        }
+      </section>
+    }
+
     @if (error()) {
       <p class="error">{{ error() }}</p>
       @if (error()?.includes('role')) {
@@ -76,11 +111,24 @@ const STATUS_ORDER = ['PENDING', 'CONFIRMED', 'PREPARING', 'READY', 'OUT_FOR_DEL
     .link { font-size: .8rem; align-self: center; }
     .empty { text-align: center; }
     .error { color: #c92a2a; }
+    .photos { margin-top: 2rem; }
+    .photos h2 { display: flex; align-items: center; gap: .75rem; }
+    .link-btn { font-size: .8rem; font-weight: 400; }
+    .cat { font-size: .9rem; color: #868e96; margin: 1rem 0 .5rem; }
+    .photo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: .75rem; }
+    .photo-card { border: 1px solid #e9ecef; border-radius: 10px; padding: .6rem; background: #fff; }
+    .photo-card img { width: 100%; height: 90px; object-fit: cover; border-radius: 8px; background: #f1f3f5; }
+    .photo-name { font-size: .8rem; font-weight: 600; margin: .4rem 0; }
+    .photo-actions { display: flex; gap: .4rem; }
+    .upload-btn { border: 1px solid #dee2e6; background: #fff; border-radius: 6px; padding: .3rem .6rem; font-size: .78rem; cursor: pointer; }
+    .upload-btn.busy { opacity: .5; }
+    .small { font-size: .75rem; }
   `],
 })
 export class KitchenQueueComponent implements OnInit, OnDestroy {
   private route = inject(ActivatedRoute);
   private api = inject(ApiService);
+  private auth = inject(AuthService);
   private sse = inject(SseService);
 
   kitchenId = 0;
@@ -88,6 +136,13 @@ export class KitchenQueueComponent implements OnInit, OnDestroy {
   error = signal<string | null>(null);
   columns = STATUS_ORDER.map(status => ({ status, orders: [] as Order[] }));
   private subs: Subscription[] = [];
+
+  menu = signal<Kitchen | null>(null);
+  showPhotos = signal(false);
+  menuLoading = signal(false);
+  menuError = signal<string | null>(null);
+  photoBusy = signal<number | null>(null);
+  photoMsg = signal<Record<number, string>>({});
 
   ngOnInit() {
     this.kitchenId = Number(this.route.snapshot.paramMap.get('kitchenId'));
@@ -137,6 +192,92 @@ export class KitchenQueueComponent implements OnInit, OnDestroy {
     this.api.cancelOrder(o.id, o.version, 'kitchen cancelled').subscribe({
       next: () => this.load(),
       error: e => this.error.set(e.error?.error?.message || 'Cancel failed'),
+    });
+  }
+
+  // ---- dish photos (owner-managed; falls back to SVG art) ----
+
+  canManagePhotos(): boolean {
+    const u = this.auth.user();
+    return !!u && (u.role === 'kitchen_operator' || u.role === 'admin');
+  }
+
+  isCustom(item: MenuItem): boolean {
+    return !!item.image_url?.startsWith('/static/uploads/');
+  }
+
+  imgUrl(path?: string | null): string {
+    if (!path) return '';
+    return path.startsWith('http') ? path : `http://localhost:8000${path}`;
+  }
+
+  togglePhotos() {
+    const show = !this.showPhotos();
+    this.showPhotos.set(show);
+    if (show && !this.menu() && !this.menuLoading()) this.loadMenu();
+  }
+
+  private loadMenu() {
+    this.menuLoading.set(true);
+    this.menuError.set(null);
+    this.api.getKitchen(this.kitchenId).subscribe({
+      next: k => { this.menu.set(k); this.menuLoading.set(false); },
+      error: e => {
+        this.menuError.set(e.error?.error?.message || 'Could not load menu');
+        this.menuLoading.set(false);
+      },
+    });
+  }
+
+  private patchItemImage(itemId: number, imageUrl: string | null) {
+    const m = this.menu();
+    if (!m) return;
+    this.menu.set({
+      ...m,
+      categories: (m.categories ?? []).map(c => ({
+        ...c,
+        items: c.items.map(i => i.id === itemId ? { ...i, image_url: imageUrl } : i),
+      })),
+    });
+  }
+
+  private setPhotoMsg(itemId: number, msg: string) {
+    this.photoMsg.set({ ...this.photoMsg(), [itemId]: msg });
+  }
+
+  onFile(item: MenuItem, ev: Event) {
+    const input = ev.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    this.photoBusy.set(item.id);
+    this.setPhotoMsg(item.id, '');
+    this.api.uploadItemImage(this.kitchenId, item.id, file).subscribe({
+      next: updated => {
+        this.patchItemImage(item.id, updated.image_url);
+        this.setPhotoMsg(item.id, 'Photo updated');
+        this.photoBusy.set(null);
+      },
+      error: e => {
+        this.setPhotoMsg(item.id, e.error?.error?.message || 'Upload failed');
+        this.photoBusy.set(null);
+      },
+    });
+  }
+
+  resetPhoto(item: MenuItem) {
+    if (!confirm(`Reset "${item.name}" to the default illustration?`)) return;
+    this.photoBusy.set(item.id);
+    this.api.resetItemImage(this.kitchenId, item.id).subscribe({
+      next: updated => {
+        this.patchItemImage(item.id, updated.image_url);
+        this.setPhotoMsg(item.id, 'Reset to default art');
+        this.photoBusy.set(null);
+      },
+      error: e => {
+        this.setPhotoMsg(item.id, e.error?.error?.message || 'Reset failed');
+        this.photoBusy.set(null);
+      },
     });
   }
 }

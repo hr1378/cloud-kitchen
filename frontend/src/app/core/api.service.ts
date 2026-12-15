@@ -2,7 +2,7 @@ import { Injectable } from '@angular/core';
 import { HttpClient, HttpHeaders, HttpParams } from '@angular/common/http';
 import { Observable } from 'rxjs';
 import { AuthService } from './auth.service';
-import { Kitchen, Order, Quote } from './models';
+import { Kitchen, MenuItem, Order, Quote } from './models';
 
 const API = 'http://localhost:8000/api/v1';
 
@@ -72,6 +72,25 @@ export class ApiService {
   kitchenQueue(kitchenId: number): Observable<{ orders: Order[] }> {
     return this.http.get<{ orders: Order[] }>(`${API}/orders/kitchen/${kitchenId}/queue`,
       { headers: this.headers() });
+  }
+
+  uploadItemImage(kitchenId: number, itemId: number, file: File): Observable<MenuItem> {
+    const fd = new FormData();
+    fd.append('file', file);
+    return this.http.post<MenuItem>(
+      `${API}/menus/kitchens/${kitchenId}/items/${itemId}/image`, fd,
+      { headers: this.headers() });
+  }
+
+  resetItemImage(kitchenId: number, itemId: number): Observable<MenuItem> {
+    return this.http.delete<MenuItem>(
+      `${API}/menus/kitchens/${kitchenId}/items/${itemId}/image`,
+      { headers: this.headers() });
+  }
+
+  assignUserKitchen(userId: number, kitchenId: number | null): Observable<any> {
+    return this.http.post(`${API}/admin/users/${userId}/kitchen`,
+      { kitchen_id: kitchenId }, { headers: this.headers() });
   }
 
   search(q: string, opts: { diet?: string; cuisine?: string; min_price?: number; max_price?: number } = {}):

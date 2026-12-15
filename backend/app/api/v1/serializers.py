@@ -2,6 +2,8 @@
 
 from decimal import Decimal
 
+from ...services import food_images
+
 
 def _dec(v):
     return str(v) if isinstance(v, Decimal) else v
@@ -45,7 +47,7 @@ def item_json(i):
         "name": i.name,
         "description": i.description,
         "price": _dec(i.price),
-        "image_url": i.image_url,
+        "image_url": i.image_url or food_images.image_for(i.name),
         "prep_time_minutes": i.prep_time_minutes,
         "option_groups": [
             {

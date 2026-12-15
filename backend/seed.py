@@ -12,6 +12,7 @@ from sqlalchemy import func, select
 
 from app import create_app
 from app.extensions import db
+from app.services.food_images import image_for
 from app.models import (
     Brand, DeliveryPartner, ItemOption, ItemOptionGroup, Kitchen, MenuCategory,
     MenuItem, Order, OrderEvent, User,
@@ -471,37 +472,6 @@ def seed_orders(app):
             print(f"  order {order.order_number} [{kitchen.name}] -> {order.status}")
 
 
-# keyword (substring, lowercase) -> image file under /static/food/
-IMAGE_MAP = [
-    ("ramen", "ramen"), ("burger", "burger"), ("fries", "fries"), ("fry", "fries"),
-    ("onion rings", "fries"), ("soda", "drink"), ("iced tea", "drink"), ("drink", "drink"),
-    ("horchata", "drink"), ("agua fresca", "drink"), ("melon soda", "drink"),
-    ("milkshake", "milkshake"), ("shake", "milkshake"),
-    ("pizza", "pizza"), ("pasta", "pasta"), ("penne", "pasta"), ("linguine", "pasta"),
-    ("alfredo", "pasta"), ("lasagna", "pasta"), ("ravioli", "pasta"), ("cacio", "pasta"),
-    ("spaghetti", "pasta"), ("tacos", "taco"), ("taco", "taco"), ("burrito", "burrito"),
-    ("quesabirria", "taco"), ("salad", "salad"), ("caesar", "salad"), ("greek", "salad"),
-    ("harvest", "bowl"), ("power bowl", "bowl"), ("bowl", "bowl"), ("poke", "bowl"),
-    ("sushi", "japanese"), ("teriyaki", "japanese"), ("donburi", "japanese"),
-    ("katsu", "japanese"), ("curry", "japanese"), ("gyoza", "japanese"), ("edamame", "japanese"),
-    ("mochi", "dessert"), ("brisket", "bbq"), ("ribs", "bbq"), ("pulled pork", "bbq"),
-    ("bbq", "bbq"), ("smoked", "bbq"), ("sandwich", "sandwich"), ("club", "sandwich"),
-    ("tiramisu", "dessert"), ("panna cotta", "dessert"), ("cannoli", "dessert"),
-    ("cobbler", "dessert"), ("pudding", "dessert"), ("churros", "dessert"),
-    ("ice cream", "dessert"), ("gelato", "dessert"), ("dessert", "dessert"),
-    ("coffee", "coffee"), ("espresso", "coffee"), ("latte", "coffee"),
-    ("croissant", "pastry"), ("pastry", "pastry"), ("danish", "pastry"),
-]
-
-
-def image_for(name: str) -> str | None:
-    n = name.lower()
-    for kw, img in IMAGE_MAP:
-        if kw in n:
-            return f"/static/food/{img}.svg"
-    return "/static/food/plate.svg"
-
-
 def backfill_images():
     """Assign image_url to items that don't have one (idempotent)."""
     items = db.session.scalars(select(MenuItem).where(MenuItem.image_url.is_(None)))
@@ -541,6 +511,12 @@ def seed_users(app):
                 user_id=pu.id, name="Demo Courier", phone="+1-555-0100",
                 vehicle="e-bike", max_concurrent_deliveries=3,
             ))
+        # bind the demo kitchen operator to the first kitchen (owner scoping)
+        ku = db.session.scalar(select(User).where(User.email == "kitchen@cloudkitchen.dev"))
+        k0 = db.session.scalar(select(Kitchen).order_by(Kitchen.id).limit(1))
+        if ku and ku.role == "kitchen_operator" and ku.kitchen_id is None and k0:
+            ku.kitchen_id = k0.id
+            created.append(f"{ku.email} -> kitchen {k0.id}")
         db.session.commit()
     return created
 

@@ -123,7 +123,7 @@ def consumer_lag():
 def list_users():
     users = db.session.scalars(select(User).order_by(User.id)).all()
     return jsonify({"users": [
-        {"id": u.id, "email": u.email, "role": u.role,
+        {"id": u.id, "email": u.email, "role": u.role, "kitchen_id": u.kitchen_id,
          "created_at": u.created_at.isoformat() if u.created_at else None}
         for u in users
     ]})
@@ -146,6 +146,29 @@ def set_role(user_id: int):
                {"from": old, "to": role})
     db.session.commit()
     return jsonify({"id": user_id, "role": role})
+
+
+@bp.post("/users/<int:user_id>/kitchen")
+def assign_kitchen(user_id: int):
+    """Bind/unbind a kitchen_operator to a kitchen (owner assignment).
+    Body: {"kitchen_id": 3} or {"kitchen_id": null} to unassign."""
+    body = request.get_json(silent=True) or {}
+    user = db.session.get(User, user_id)
+    if user is None:
+        return jsonify({"error": {"code": "NOT_FOUND", "message": "User not found"}}), 404
+    kitchen_id = body.get("kitchen_id")
+    if kitchen_id is not None:
+        from ...models import Kitchen
+        if db.session.get(Kitchen, int(kitchen_id)) is None:
+            return jsonify({"error": {"code": "NOT_FOUND", "message": "Kitchen not found"}}), 404
+        user.kitchen_id = int(kitchen_id)
+    else:
+        user.kitchen_id = None
+    admin = rbac.current_user()
+    rbac.audit(admin.email if admin else "system", "user.assign_kitchen", "user", user_id,
+               {"kitchen_id": user.kitchen_id})
+    db.session.commit()
+    return jsonify({"id": user_id, "kitchen_id": user.kitchen_id})
 
 
 # ---------- Delivery partners ----------

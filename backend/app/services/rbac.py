@@ -40,8 +40,20 @@ def require_role(*roles: str):
     return deco
 
 
+def user_manages_kitchen(user: User | None, kitchen_id: int) -> bool:
+    """Object-level authz: admins manage everything; kitchen_operators only
+    the kitchen they are assigned to (users.kitchen_id)."""
+    if user is None:
+        return False
+    if user.role == "admin":
+        return True
+    if user.role != "kitchen_operator":
+        return False
+    return user.kitchen_id == kitchen_id
+
+
 def require_kitchen_access(kitchen_id: int):
-    """kitchen_operator may only touch their own kitchen's orders;
+    """kitchen_operator may only touch their assigned kitchen's resources;
     admin may touch all. Returns error response or None."""
     user = current_user()
     if user is None:
@@ -50,8 +62,9 @@ def require_kitchen_access(kitchen_id: int):
         return None
     if user.role != "kitchen_operator":
         return jsonify({"error": {"code": "FORBIDDEN", "message": "Kitchen role required"}}), 403
-    # MVP: operator's kitchen is encoded in email? No — use a mapping table later.
-    # For now, operators are allowed on any kitchen (documented limitation).
+    if not user_manages_kitchen(user, kitchen_id):
+        return jsonify({"error": {"code": "FORBIDDEN",
+                                  "message": "Not assigned to this kitchen"}}), 403
     return None
 
 

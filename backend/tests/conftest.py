@@ -84,9 +84,10 @@ def promo(app):
     yield code
 
 
-def make_user(app, email, role="customer", password="password123"):
+def make_user(app, email, role="customer", password="password123", kitchen_id=None):
     with app.app_context():
-        u = User(email=email, password_hash=generate_password_hash(password), role=role)
+        u = User(email=email, password_hash=generate_password_hash(password),
+                 role=role, kitchen_id=kitchen_id)
         db.session.add(u)
         db.session.commit()
         return u.id

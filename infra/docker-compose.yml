@@ -29,8 +29,10 @@ services:
   # Outbox relay: publishes outbox_events -> Redis pub/sub (or GCP Pub/Sub)
   relay:
     build: ../backend
+    env_file:
+      - ../backend/.env
     environment:
-      DATABASE_URL: postgresql+psycopg://ck:ck@postgres:5432/cloudkitchen
+      # DATABASE_URL comes from ../backend/.env (Supabase pooler)
       REDIS_URL: redis://redis:6379/0
       EVENT_BUS: redis
     command: python -m app.workers.relay
@@ -44,8 +46,10 @@ services:
   # Projection consumer: builds kitchen_order_stats read model (CQRS)
   consumer:
     build: ../backend
+    env_file:
+      - ../backend/.env
     environment:
-      DATABASE_URL: postgresql+psycopg://ck:ck@postgres:5432/cloudkitchen
+      # DATABASE_URL comes from ../backend/.env (Supabase pooler)
       REDIS_URL: redis://redis:6379/0
       EVENT_BUS: redis
     command: python -m app.workers.consumer --name kitchen-stats
