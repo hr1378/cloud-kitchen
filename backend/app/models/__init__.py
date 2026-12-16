@@ -279,7 +279,7 @@ class User(TimestampMixin, db.Model):
     email: Mapped[str] = mapped_column(String(320), unique=True, nullable=False)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
-    # RBAC: customer | kitchen_operator | delivery_partner | admin
+    # RBAC: customer | kitchen_operator | chef | delivery_partner | admin
     role: Mapped[str] = mapped_column(String(30), default="customer", nullable=False)
     # kitchen_operator "owner" binding: which kitchen they manage.
     # NULL = unassigned (cannot access any kitchen's staff surfaces).
@@ -290,7 +290,7 @@ class User(TimestampMixin, db.Model):
 
     __table_args__ = (
         CheckConstraint(
-            "role IN ('customer','kitchen_operator','delivery_partner','admin')",
+            "role IN ('customer','kitchen_operator','chef','delivery_partner','admin')",
             name="ck_users_role_valid",
         ),
     )

@@ -361,6 +361,109 @@ def seed_catalog(app):
         return created
 
 
+ADDRESSES = [
+    {"line1": "12 Maple Dr", "city": "Springfield", "zip": "01101"},
+    {"line1": "88 River View", "apt": "4B", "city": "Springfield", "zip": "01103"},
+    {"line1": "301 Campus Way", "city": "Springfield", "zip": "01105"},
+    {"line1": "7 Beacon Hill Rd", "city": "Springfield", "zip": "01108"},
+]
+
+
+def _place_seeded_order(kitchen, customer_ref, days_ago, path, rng, addresses=None):
+    """Create an order via the real service, backdate it, and walk it through
+    `path` (list of target statuses). Returns the Order or None on failure."""
+    addresses = addresses or ADDRESSES
+    items = list(db.session.scalars(
+        select(MenuItem).where(
+            MenuItem.kitchen_id == kitchen.id, MenuItem.is_available.is_(True)
+        )
+    ))
+    if not items:
+        return None
+    picks = rng.sample(items, min(len(items), rng.randint(1, 3)))
+    lines = []
+    for it in picks:
+        line = {"menu_item_id": it.id, "quantity": rng.randint(1, 2)}
+        # satisfy required single-select groups with first option
+        for g in it.option_groups:
+            if g.min_select > 0:
+                line.setdefault("options", []).append(
+                    {"group_id": g.id, "option_id": g.options[0].id}
+                )
+        lines.append(line)
+
+    created_at = datetime.now(timezone.utc) - timedelta(days=days_ago, hours=rng.randint(8, 20))
+    order = None
+    # retry with more items/qty — small random carts can miss min_order_amount
+    for attempt in range(4):
+        try:
+            order = order_service.create_order(
+                kitchen_id=kitchen.id,
+                customer_ref=customer_ref,
+                lines=lines,
+                delivery_address=rng.choice(addresses),
+                delivery_notes=rng.choice([None, "Ring doorbell", "Leave at door", "Call on arrival"]),
+            )
+            break
+        except order_service.OrderError as e:
+            if "Minimum order" not in e.message or attempt == 3:
+                print(f"  skip order for {kitchen.slug}: {e.message}")
+                return None
+            # pad the cart: bump quantities, then add another item
+            for l in lines:
+                l["quantity"] = min(l["quantity"] + 1, 5)
+            remaining = [i for i in items if i.id not in {l["menu_item_id"] for l in lines}]
+            if remaining:
+                extra = rng.choice(remaining)
+                el = {"menu_item_id": extra.id, "quantity": 2}
+                for g in extra.option_groups:
+                    if g.min_select > 0:
+                        el.setdefault("options", []).append(
+                            {"group_id": g.id, "option_id": g.options[0].id})
+                lines.append(el)
+    if order is None:
+        return None
+
+    # Backdate order + its events/payment
+    for ev in order.events:
+        ev.created_at = created_at + timedelta(minutes=rng.randint(0, 5))
+        ev.updated_at = ev.created_at
+    order.created_at = created_at
+    order.updated_at = created_at
+    if order.payment:
+        order.payment.created_at = created_at
+        order.payment.updated_at = created_at
+    db.session.flush()
+
+    # Walk the state machine, spacing events over time
+    for i, target in enumerate(path):
+        try:
+            order_service.transition_order(
+                order.id, target,
+                actor="kitchen:seed" if target != "CANCELLED" else "customer",
+                note="seeded" if target == "CANCELLED" else None,
+            )
+        except order_service.OrderError as e:
+            print(f"  transition {order.order_number} -> {target}: {e.message}")
+            break
+        # spread timestamps: each hop ~8-15 min after the previous
+        hop_time = created_at + timedelta(minutes=8 * (i + 1) + rng.randint(0, 5))
+        last_ev = db.session.scalar(
+            select(OrderEvent).where(OrderEvent.order_id == order.id)
+            .order_by(OrderEvent.id.desc()).limit(1)
+        )
+        if last_ev:
+            last_ev.created_at = hop_time
+            last_ev.updated_at = hop_time
+        order.status = target
+        order.updated_at = hop_time
+        if target == "DELIVERED":
+            order.estimated_ready_at = created_at + timedelta(minutes=30)
+    db.session.commit()
+    print(f"  order {order.order_number} [{kitchen.name}] -> {order.status} ({customer_ref})")
+    return order
+
+
 def seed_orders(app):
     """Create sample orders in various lifecycle states via the real service."""
     with app.app_context():
@@ -369,18 +472,12 @@ def seed_orders(app):
             print("enough orders already exist — skipping sample orders")
             return
 
-        kitchens = list(db.session.scalars(select(Kitchen)))
+        kitchens = {k.slug: k for k in db.session.scalars(select(Kitchen))}
         rng = random.Random(42)
         customers = ["cust-ana", "cust-bob", "cust-cy", "cust-dana", "cust-eve",
                      "cust-farid", "cust-gus", "cust-hana", "cust-ivan", "guest-x"]
-        addresses = [
-            {"line1": "12 Maple Dr", "city": "Springfield", "zip": "01101"},
-            {"line1": "88 River View", "apt": "4B", "city": "Springfield", "zip": "01103"},
-            {"line1": "301 Campus Way", "city": "Springfield", "zip": "01105"},
-            {"line1": "7 Beacon Hill Rd", "city": "Springfield", "zip": "01108"},
-        ]
 
-        # Plan: (kitchen_slug, target_status_path, days_ago, notes)
+        # Plan: (kitchen_slug, target_status_path, days_ago)
         # target paths end at a status; intermediate transitions are applied.
         plans = [
             ("downtown-kitchen", ["CONFIRMED", "PREPARING", "READY", "OUT_FOR_DELIVERY", "DELIVERED"], 0),
@@ -396,80 +493,80 @@ def seed_orders(app):
         ]
 
         for kslug, path, days_ago in plans:
-            kitchen = next((k for k in kitchens if k.slug == kslug), None)
+            kitchen = kitchens.get(kslug)
             if kitchen is None:
                 continue
+            _place_seeded_order(kitchen, rng.choice(customers), days_ago, path, rng)
 
-            # pick 1-3 random available items from this kitchen
-            items = list(db.session.scalars(
-                select(MenuItem).where(
-                    MenuItem.kitchen_id == kitchen.id, MenuItem.is_available.is_(True)
-                )
-            ))
-            if not items:
+
+# Registered demo customers -> how many past orders each should have,
+# and the kitchens they order from (multi-restaurant history).
+CUSTOMER_HISTORY = {
+    "ana@cloudkitchen.dev":   ["downtown-kitchen", "tokyo-lane-central", "verde-main"],
+    "bob@cloudkitchen.dev":   ["nonnas-downtown", "smokey-js-riverside", "salad-central"],
+    "cy@cloudkitchen.dev":    ["verde-main", "riverside-kitchen", "downtown-kitchen"],
+    "dana@cloudkitchen.dev":  ["tokyo-lane-eastside", "nonnas-westend", "verde-north"],
+}
+
+DELIVERED_PATH = ["CONFIRMED", "PREPARING", "READY", "OUT_FOR_DELIVERY", "DELIVERED"]
+
+
+def seed_customer_history(app):
+    """Give each registered demo customer real order history (`user:<id>`
+    customer_ref) spread across multiple restaurants."""
+    with app.app_context():
+        kitchens = {k.slug: k for k in db.session.scalars(select(Kitchen))}
+        rng = random.Random(7)
+        for email, slugs in CUSTOMER_HISTORY.items():
+            user = db.session.scalar(select(User).where(User.email == email))
+            if user is None:
                 continue
-            picks = rng.sample(items, min(len(items), rng.randint(1, 3)))
-            lines = []
-            for it in picks:
-                line = {"menu_item_id": it.id, "quantity": rng.randint(1, 2)}
-                # satisfy required single-select groups with first option
-                for g in it.option_groups:
-                    if g.min_select > 0:
-                        line.setdefault("options", []).append(
-                            {"group_id": g.id, "option_id": g.options[0].id}
-                        )
-                lines.append(line)
+            ref = f"user:{user.id}"
+            have = db.session.scalar(
+                select(func.count(Order.id)).where(Order.customer_ref == ref)
+            ) or 0
+            if have >= len(slugs):
+                continue
+            for i, kslug in enumerate(slugs):
+                kitchen = kitchens.get(kslug)
+                if kitchen is None:
+                    continue
+                # mostly delivered history, latest order still in flight
+                path = DELIVERED_PATH if i < len(slugs) - 1 else \
+                    ["CONFIRMED", "PREPARING", "READY", "OUT_FOR_DELIVERY"]
+                _place_seeded_order(kitchen, ref, days_ago=3 * (i + 1) + rng.randint(0, 4),
+                                    path=path, rng=rng)
 
-            created_at = datetime.now(timezone.utc) - timedelta(days=days_ago, hours=rng.randint(8, 20))
+
+def seed_partner_history(app):
+    """Give the demo delivery partner history (completed runs) and leave
+    UNASSIGNED deliveries available to claim in the partner portal."""
+    with app.app_context():
+        from app.services import delivery as delivery_service
+        pu = db.session.scalar(select(User).where(User.email == "partner@cloudkitchen.dev"))
+        partner = db.session.scalar(
+            select(DeliveryPartner).where(DeliveryPartner.user_id == pu.id)
+        ) if pu else None
+        if partner is None:
+            return
+        unassigned = delivery_service.list_unassigned()
+        # only complete deliveries whose order is already out/delivered,
+        # so we don't strand an order in READY with a finished delivery
+        candidates = [d for d in unassigned
+                      if d.order and d.order.status in ("OUT_FOR_DELIVERY", "DELIVERED")]
+        # complete up to 2 for history; leave the rest claimable
+        for d in candidates[:2]:
             try:
-                order = order_service.create_order(
-                    kitchen_id=kitchen.id,
-                    customer_ref=rng.choice(customers),
-                    lines=lines,
-                    delivery_address=rng.choice(addresses),
-                    delivery_notes=rng.choice([None, "Ring doorbell", "Leave at door", "Call on arrival"]),
-                )
-            except order_service.OrderError as e:
-                print(f"  skip order for {kslug}: {e.message}")
-                continue
-
-            # Backdate order + its events/payment
-            for ev in order.events:
-                ev.created_at = created_at + timedelta(minutes=rng.randint(0, 5))
-                ev.updated_at = ev.created_at
-            order.created_at = created_at
-            order.updated_at = created_at
-            if order.payment:
-                order.payment.created_at = created_at
-                order.payment.updated_at = created_at
-            db.session.flush()
-
-            # Walk the state machine, spacing events over time
-            for i, target in enumerate(path):
-                try:
-                    order_service.transition_order(
-                        order.id, target,
-                        actor="kitchen:seed" if target != "CANCELLED" else "customer",
-                        note="seeded" if target == "CANCELLED" else None,
-                    )
-                except order_service.OrderError as e:
-                    print(f"  transition {order.order_number} -> {target}: {e.message}")
-                    break
-                # spread timestamps: each hop ~8-15 min after the previous
-                hop_time = created_at + timedelta(minutes=8 * (i + 1) + rng.randint(0, 5))
-                last_ev = db.session.scalar(
-                    select(OrderEvent).where(OrderEvent.order_id == order.id)
-                    .order_by(OrderEvent.id.desc()).limit(1)
-                )
-                if last_ev:
-                    last_ev.created_at = hop_time
-                    last_ev.updated_at = hop_time
-                order.status = target
-                order.updated_at = hop_time
-                if target == "DELIVERED":
-                    order.estimated_ready_at = created_at + timedelta(minutes=30)
-            db.session.commit()
-            print(f"  order {order.order_number} [{kitchen.name}] -> {order.status}")
+                delivery_service.assign_delivery(d.id, partner.id, actor="seed")
+                delivery_service.transition_delivery(d.id, "PICKED_UP",
+                                                     partner_id=partner.id, actor="seed")
+                delivery_service.transition_delivery(d.id, "DELIVERED",
+                                                     partner_id=partner.id, actor="seed")
+            except Exception as e:
+                print(f"  partner history delivery {d.id}: {e}")
+        left = len(unassigned) - min(2, len(candidates))
+        if left > 0:
+            print(f"  partner: {left} unassigned deliveries left to claim")
 
 
 def backfill_images():
@@ -490,6 +587,26 @@ DEMO_USERS = [
     ("kitchen@cloudkitchen.dev", "kitchen12345", "kitchen_operator"),
     ("partner@cloudkitchen.dev", "partner12345", "delivery_partner"),
     ("customer@cloudkitchen.dev", "customer12345", "customer"),
+    # registered customers — each gets seeded order history across
+    # multiple restaurants (see seed_customer_history)
+    ("ana@cloudkitchen.dev", "ana12345", "customer"),
+    ("bob@cloudkitchen.dev", "bob12345", "customer"),
+    ("cy@cloudkitchen.dev", "cy12345", "customer"),
+    ("dana@cloudkitchen.dev", "dana12345", "customer"),
+]
+
+# Kitchen staff ("employees"): accounts bound to a specific kitchen by
+# slug — they only see/manage their own kitchen.
+# role: kitchen_operator = owner/manager (menu + photos), chef = line staff.
+DEMO_STAFF = [
+    ("kitchen@cloudkitchen.dev", "kitchen12345", "kitchen_operator", "downtown-kitchen"),
+    ("staff.tokyo@cloudkitchen.dev", "tokyo12345", "kitchen_operator", "tokyo-lane-central"),
+    ("staff.nonnas@cloudkitchen.dev", "nonnas12345", "kitchen_operator", "nonnas-downtown"),
+    ("staff.verde@cloudkitchen.dev", "verde12345", "kitchen_operator", "verde-main"),
+    ("chef.downtown@cloudkitchen.dev", "chef12345", "chef", "downtown-kitchen"),
+    ("chef.tokyo@cloudkitchen.dev", "chef12345", "chef", "tokyo-lane-central"),
+    ("chef.nonnas@cloudkitchen.dev", "chef12345", "chef", "nonnas-downtown"),
+    ("chef.verde@cloudkitchen.dev", "chef12345", "chef", "verde-main"),
 ]
 
 
@@ -511,12 +628,20 @@ def seed_users(app):
                 user_id=pu.id, name="Demo Courier", phone="+1-555-0100",
                 vehicle="e-bike", max_concurrent_deliveries=3,
             ))
-        # bind the demo kitchen operator to the first kitchen (owner scoping)
-        ku = db.session.scalar(select(User).where(User.email == "kitchen@cloudkitchen.dev"))
-        k0 = db.session.scalar(select(Kitchen).order_by(Kitchen.id).limit(1))
-        if ku and ku.role == "kitchen_operator" and ku.kitchen_id is None and k0:
-            ku.kitchen_id = k0.id
-            created.append(f"{ku.email} -> kitchen {k0.id}")
+        # bind kitchen staff to their kitchen by slug (owner scoping);
+        # create the staff accounts too if missing
+        for email, password, role, kslug in DEMO_STAFF:
+            user = db.session.scalar(select(User).where(User.email == email))
+            if user is None:
+                user = User(email=email, password_hash=generate_password_hash(password),
+                            role=role)
+                db.session.add(user)
+                db.session.flush()
+                created.append(email)
+            k = db.session.scalar(select(Kitchen).where(Kitchen.slug == kslug))
+            if k and user.kitchen_id != k.id:
+                user.kitchen_id = k.id
+                created.append(f"{email} -> {kslug}")
         db.session.commit()
     return created
 
@@ -533,6 +658,8 @@ def main():
     if n:
         print(f"images: set {n} item images")
     seed_orders(app)
+    seed_customer_history(app)
+    seed_partner_history(app)
 
 
 if __name__ == "__main__":

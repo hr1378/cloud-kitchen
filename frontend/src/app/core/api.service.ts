@@ -111,9 +111,10 @@ export class ApiService {
   }
 
   // ---- delivery partner ----
-  myDeliveries(): Observable<{ deliveries: any[] }> {
+  myDeliveries(active = true): Observable<{ deliveries: any[] }> {
+    const params = new HttpParams().set('active', active);
     return this.http.get<{ deliveries: any[] }>(`${API}/delivery/partners/me/deliveries`,
-      { headers: this.headers() });
+      { params, headers: this.headers() });
   }
   claimDelivery(id: number): Observable<any> {
     return this.http.post(`${API}/delivery/deliveries/${id}/claim`, {}, { headers: this.headers() });
@@ -156,6 +157,9 @@ export class ApiService {
   }
   kitchenStats(kitchenId: number): Observable<any> {
     return this.http.get(`${API}/admin/kitchens/${kitchenId}/stats`, { headers: this.headers() });
+  }
+  analytics(): Observable<any> {
+    return this.http.get(`${API}/admin/analytics`, { headers: this.headers() });
   }
 
   orderStreamUrl(orderId: number): string {

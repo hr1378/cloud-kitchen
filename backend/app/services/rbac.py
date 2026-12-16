@@ -8,7 +8,12 @@ from ..extensions import db
 from ..models import Order, User
 from . import auth as auth_service
 
-ROLES = ("customer", "kitchen_operator", "delivery_partner", "admin")
+ROLES = ("customer", "kitchen_operator", "chef", "delivery_partner", "admin")
+
+# Roles that work inside a kitchen's staff surfaces (queue, transitions).
+# kitchen_operator = owner/manager (also manages menu + photos);
+# chef = line staff (queue only, no menu/photo management).
+KITCHEN_STAFF_ROLES = ("kitchen_operator", "chef")
 
 
 def current_user() -> User | None:
@@ -41,26 +46,29 @@ def require_role(*roles: str):
 
 
 def user_manages_kitchen(user: User | None, kitchen_id: int) -> bool:
-    """Object-level authz: admins manage everything; kitchen_operators only
-    the kitchen they are assigned to (users.kitchen_id)."""
+    """Object-level authz: admins manage everything; kitchen staff
+    (operators + chefs) only the kitchen they are assigned to
+    (users.kitchen_id)."""
     if user is None:
         return False
     if user.role == "admin":
         return True
-    if user.role != "kitchen_operator":
+    if user.role not in KITCHEN_STAFF_ROLES:
         return False
     return user.kitchen_id == kitchen_id
 
 
-def require_kitchen_access(kitchen_id: int):
-    """kitchen_operator may only touch their assigned kitchen's resources;
-    admin may touch all. Returns error response or None."""
+def require_kitchen_access(kitchen_id: int, roles=("kitchen_operator",)):
+    """Kitchen staff may only touch their assigned kitchen's resources;
+    admin may touch all. `roles` selects which staff roles are allowed
+    (default: owner/manager only — chefs are excluded from menu/photo
+    management). Returns error response or None."""
     user = current_user()
     if user is None:
         return jsonify({"error": {"code": "UNAUTHORIZED", "message": "Authentication required"}}), 401
     if user.role == "admin":
         return None
-    if user.role != "kitchen_operator":
+    if user.role not in roles:
         return jsonify({"error": {"code": "FORBIDDEN", "message": "Kitchen role required"}}), 403
     if not user_manages_kitchen(user, kitchen_id):
         return jsonify({"error": {"code": "FORBIDDEN",
@@ -74,7 +82,7 @@ def order_belongs_to_customer(order: Order) -> bool:
     user = current_user()
     if user is None:
         return False
-    if user.role in ("admin", "kitchen_operator", "delivery_partner"):
+    if user.role in ("admin", "kitchen_operator", "chef", "delivery_partner"):
         return True
     return order.customer_ref == f"user:{user.id}"
 

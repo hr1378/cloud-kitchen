@@ -1,7 +1,7 @@
 """Admin/ops endpoints: dead-letter inspection & replay, consumer lag,
 read-model stats. MVP: no auth — protect before production."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from flask import Blueprint, jsonify, request
 from sqlalchemy import func, select
@@ -9,8 +9,8 @@ from sqlalchemy import func, select
 from ...extensions import db
 from ...services import rbac
 from ...models import (
-    ConsumerCursor, ConsumerFailure, DeadLetter, DeliveryPartner, KitchenOrderStats,
-    OutboxEvent, User,
+    ConsumerCursor, ConsumerFailure, DeadLetter, DeliveryPartner, Kitchen,
+    KitchenOrderStats, Order, OrderItem, OutboxEvent, User,
 )
 
 bp = Blueprint("admin", __name__, url_prefix="/admin")
@@ -114,6 +114,95 @@ def consumer_lag():
             }
             for c in cursors
         ],
+    })
+
+
+# ---------- Management analytics ----------
+
+@bp.get("/analytics")
+def analytics():
+    """Simple management dashboard: order/revenue totals, status mix,
+    7-day revenue trend, top items, per-kitchen breakdown."""
+    active_statuses = ("PENDING", "CONFIRMED", "PREPARING", "READY", "OUT_FOR_DELIVERY")
+    paid_statuses = ("CONFIRMED", "PREPARING", "READY", "OUT_FOR_DELIVERY", "DELIVERED")
+
+    totals = db.session.execute(
+        select(
+            func.count(Order.id),
+            func.coalesce(func.sum(Order.total).filter(Order.status.in_(paid_statuses)), 0),
+            func.coalesce(func.sum(Order.total).filter(Order.status == "DELIVERED"), 0),
+        )
+    ).one()
+
+    by_status = [
+        {"status": s, "count": n}
+        for s, n in db.session.execute(
+            select(Order.status, func.count()).group_by(Order.status)
+        ).all()
+    ]
+
+    # revenue per day, last 7 days (delivered orders only)
+    week_ago = datetime.now(timezone.utc) - timedelta(days=7)
+    daily = {
+        str(d): float(t) for d, t in db.session.execute(
+            select(func.date(Order.created_at), func.coalesce(func.sum(Order.total), 0))
+            .where(Order.status == "DELIVERED", Order.created_at >= week_ago)
+            .group_by(func.date(Order.created_at))
+        ).all()
+    }
+    revenue_7d = []
+    for i in range(6, -1, -1):
+        day = (datetime.now(timezone.utc) - timedelta(days=i)).date().isoformat()
+        revenue_7d.append({"date": day, "revenue": round(daily.get(day, 0.0), 2)})
+
+    top_items = [
+        {"name": name, "quantity": int(qty), "revenue": str(round(float(rev), 2))}
+        for name, qty, rev in db.session.execute(
+            select(OrderItem.name, func.sum(OrderItem.quantity), func.sum(OrderItem.line_total))
+            .group_by(OrderItem.name)
+            .order_by(func.sum(OrderItem.quantity).desc())
+            .limit(10)
+        ).all()
+    ]
+
+    per_kitchen = [
+        {
+            "kitchen_id": kid, "name": name,
+            "orders": int(cnt), "revenue": str(round(float(rev), 2)),
+        }
+        for kid, name, cnt, rev in db.session.execute(
+            select(Order.kitchen_id, Kitchen.name, func.count(Order.id),
+                   func.coalesce(func.sum(Order.total).filter(Order.status.in_(paid_statuses)), 0))
+            .join(Kitchen, Kitchen.id == Order.kitchen_id)
+            .group_by(Order.kitchen_id, Kitchen.name)
+            .order_by(func.count(Order.id).desc())
+        ).all()
+    ]
+
+    customers = db.session.scalar(
+        select(func.count(func.distinct(Order.customer_ref)))
+    ) or 0
+    registered = db.session.scalar(
+        select(func.count(func.distinct(Order.customer_ref))).where(Order.customer_ref.like("user:%"))
+    ) or 0
+
+    active_orders = db.session.scalar(
+        select(func.count(Order.id)).where(Order.status.in_(active_statuses))
+    ) or 0
+
+    return jsonify({
+        "totals": {
+            "orders": int(totals[0] or 0),
+            "revenue": str(round(float(totals[1] or 0), 2)),
+            "delivered_revenue": str(round(float(totals[2] or 0), 2)),
+            "active_orders": active_orders,
+            "customers": int(customers),
+            "registered_customers": int(registered),
+        },
+        "orders_by_status": by_status,
+        "revenue_7d": revenue_7d,
+        "top_items": top_items,
+        "per_kitchen": per_kitchen,
     })
 
 

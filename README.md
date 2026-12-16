@@ -45,16 +45,28 @@ cd ../frontend && npm install && npx ng serve   # http://localhost:4200
 
 ### Demo accounts (seeded)
 
-| Email | Password | Role |
-|---|---|---|
-| `admin@cloudkitchen.dev` | `admin12345` | admin |
-| `kitchen@cloudkitchen.dev` | `kitchen12345` | kitchen_operator |
-| `partner@cloudkitchen.dev` | `partner12345` | delivery_partner |
-| `customer@cloudkitchen.dev` | `customer12345` | customer |
+| Email | Password | Role | Scope |
+|---|---|---|---|
+| `admin@cloudkitchen.dev` | `admin12345` | admin | everything |
+| `kitchen@cloudkitchen.dev` | `kitchen12345` | kitchen_operator | Downtown Kitchen |
+| `staff.tokyo@cloudkitchen.dev` | `tokyo12345` | kitchen_operator | Tokyo Lane — Central |
+| `staff.nonnas@cloudkitchen.dev` | `nonnas12345` | kitchen_operator | Nonna's — Downtown |
+| `staff.verde@cloudkitchen.dev` | `verde12345` | kitchen_operator | Verde Taqueria — Main |
+| `chef.downtown@cloudkitchen.dev` | `chef12345` | chef | Downtown Kitchen (queue only) |
+| `chef.tokyo@cloudkitchen.dev` | `chef12345` | chef | Tokyo Lane — Central (queue only) |
+| `chef.nonnas@cloudkitchen.dev` | `chef12345` | chef | Nonna's — Downtown (queue only) |
+| `chef.verde@cloudkitchen.dev` | `chef12345` | chef | Verde Taqueria — Main (queue only) |
+| `partner@cloudkitchen.dev` | `partner12345` | delivery_partner | delivery portal |
+| `customer@cloudkitchen.dev` | `customer12345` | customer | guest checkout |
+| `ana@cloudkitchen.dev` | `ana12345` | customer | order history (3 restaurants) |
+| `bob@cloudkitchen.dev` | `bob12345` | customer | order history (3 restaurants) |
+| `cy@cloudkitchen.dev` | `cy12345` | customer | order history (3 restaurants) |
+| `dana@cloudkitchen.dev` | `dana12345` | customer | order history (3 restaurants) |
 
-UI areas: `/` browse · `/search` · `/cart` · `/orders/:id` tracking ·
+UI areas: `/` browse · `/restaurants` directory · `/search` · `/cart` · `/orders/:id` tracking ·
+`/login` (role tabs: customer / employee / delivery partner + demo quick sign-in) ·
 `/kitchen/:id` ops queue (staff login required) · `/partner` delivery portal ·
-`/admin` (users/roles, partners, DLQ, lag).
+`/dashboard` management analytics (admin) · `/admin` (users/roles, partners, DLQ, lag).
 
 ## API (v1)
 

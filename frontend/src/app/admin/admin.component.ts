@@ -4,7 +4,7 @@ import { RouterLink } from '@angular/router';
 import { ApiService } from '../core/api.service';
 import { AuthService } from '../core/auth.service';
 
-const ROLES = ['customer', 'kitchen_operator', 'delivery_partner', 'admin'];
+const ROLES = ['customer', 'kitchen_operator', 'chef', 'delivery_partner', 'admin'];
 
 @Component({
   selector: 'app-admin',

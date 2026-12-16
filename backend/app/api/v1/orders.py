@@ -160,7 +160,7 @@ def transition(order_id):
     user = rbac.current_user()
     if user is None or user.role == "customer":
         return jsonify({"error": {"code": "FORBIDDEN", "message": "Kitchen/admin role required"}}), 403
-    if user.role == "kitchen_operator":
+    if user.role in rbac.KITCHEN_STAFF_ROLES:
         existing = order_service.get_order(order_id)
         if existing is None:
             return jsonify({"error": {"code": "ORDER_NOT_FOUND", "message": "Order not found"}}), 404
@@ -188,8 +188,8 @@ def kitchen_queue(kitchen_id):
     user = rbac.current_user()
     if user is None or user.role == "customer":
         return jsonify({"error": {"code": "FORBIDDEN", "message": "Kitchen/admin role required"}}), 403
-    if user.role == "kitchen_operator":
-        denied = rbac.require_kitchen_access(kitchen_id)
+    if user.role in rbac.KITCHEN_STAFF_ROLES:
+        denied = rbac.require_kitchen_access(kitchen_id, roles=rbac.KITCHEN_STAFF_ROLES)
         if denied is not None:
             return denied
     statuses = request.args.get("status")

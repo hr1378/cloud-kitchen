@@ -48,7 +48,8 @@ def my_deliveries():
     partner = db.session.scalar(select(DeliveryPartner).where(DeliveryPartner.user_id == user.id))
     if partner is None:
         return jsonify({"error": {"code": "NO_PARTNER_PROFILE", "message": "No partner profile"}}), 404
-    deliveries = delivery_service.list_partner_deliveries(partner.id)
+    deliveries = delivery_service.list_partner_deliveries(
+        partner.id, active_only=request.args.get("active", "true") != "false")
     return jsonify({"deliveries": [_delivery_json(d) for d in deliveries]})
 
 
@@ -91,7 +92,7 @@ def partner_transition(delivery_id):
 # ---------- Dispatch (kitchen ops / admin) ----------
 
 @bp.get("/unassigned")
-@rbac.require_role("kitchen_operator", "admin")
+@rbac.require_role("kitchen_operator", "delivery_partner", "admin")
 def unassigned():
     return jsonify({"deliveries": [_delivery_json(d) for d in delivery_service.list_unassigned()]})
 
