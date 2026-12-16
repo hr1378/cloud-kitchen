@@ -1,8 +1,8 @@
 import { Injectable, signal } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Observable, tap } from 'rxjs';
+import { API } from './config';
 
-const API = 'http://localhost:8000/api/v1';
 const TOKEN_KEY = 'ck-auth-token';
 const USER_KEY = 'ck-auth-user';
 

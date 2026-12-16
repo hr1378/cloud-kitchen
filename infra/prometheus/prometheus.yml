@@ -1,0 +1,28 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: cloudkitchen-api
+    # Flask dev server runs on the host (localhost:8000), not in Docker.
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["host.docker.internal:8000"]
+
+  # Containerized replicas behind the nginx LB (infra/nginx)
+  - job_name: cloudkitchen-api-a
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["api-a:8000"]
+  - job_name: cloudkitchen-api-b
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["api-b:8000"]
+
+  - job_name: redis
+    static_configs:
+      - targets: ["redis-exporter:9121"]
+
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]

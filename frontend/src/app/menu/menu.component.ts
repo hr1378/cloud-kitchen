@@ -2,6 +2,7 @@ import { Component, inject, signal, OnInit, computed } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { ApiService } from '../core/api.service';
+import { API_ORIGIN } from '../core/config';
 import { CartService } from '../core/cart.service';
 import { Kitchen, MenuItem, MenuOption, OptionGroup, SelectedOption } from '../core/models';
 
@@ -150,7 +151,7 @@ export class MenuComponent implements OnInit {
 
   imgUrl(path: string): string {
     // Absolute paths (/static/...) are served by the Flask API
-    return path.startsWith('http') ? path : `http://localhost:8000${path}`;
+    return path.startsWith('http') ? path : `${API_ORIGIN}${path}`;
   }
 
   openItem(item: MenuItem) {

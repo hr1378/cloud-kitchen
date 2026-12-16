@@ -9,6 +9,7 @@ import { SearchComponent } from './search/search.component';
 import { PartnerComponent } from './partner/partner.component';
 import { AdminComponent } from './admin/admin.component';
 import { DashboardComponent } from './dashboard/dashboard.component';
+import { OpsComponent } from './ops/ops.component';
 import { RestaurantsComponent } from './restaurants/restaurants.component';
 
 export const routes: Routes = [
@@ -19,6 +20,7 @@ export const routes: Routes = [
   { path: 'partner', component: PartnerComponent },
   { path: 'admin', component: AdminComponent },
   { path: 'dashboard', component: DashboardComponent },
+  { path: 'ops', component: OpsComponent },
   { path: 'kitchens/:id', component: MenuComponent },
   { path: 'cart', component: CheckoutComponent },
   { path: 'orders/:id', component: OrderTrackingComponent },

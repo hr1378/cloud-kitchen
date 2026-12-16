@@ -2,9 +2,9 @@ import { Injectable } from '@angular/core';
 import { HttpClient, HttpHeaders, HttpParams } from '@angular/common/http';
 import { Observable } from 'rxjs';
 import { AuthService } from './auth.service';
+import { API, API_ORIGIN } from './config';
 import { Kitchen, MenuItem, Order, Quote } from './models';
 
-const API = 'http://localhost:8000/api/v1';
 
 @Injectable({ providedIn: 'root' })
 export class ApiService {
@@ -162,15 +162,46 @@ export class ApiService {
     return this.http.get(`${API}/admin/analytics`, { headers: this.headers() });
   }
 
+  // ---- chatbot ----
+  chat(message: string): Observable<any> {
+    return this.http.post(`${API}/chat/message`, { message });
+  }
+
+  // ---- ops / observability (via nginx proxy) ----
+  opsReadyz(): Observable<any> {
+    return this.http.get(`${API_ORIGIN}/readyz`);
+  }
+  prometheusTargets(): Observable<any> {
+    return this.http.get(`${API_ORIGIN}/prometheus/api/v1/targets`);
+  }
+  prometheusQuery(query: string): Observable<any> {
+    return this.http.get(`${API_ORIGIN}/prometheus/api/v1/query`,
+      { params: new HttpParams().set('query', query) });
+  }
+  lokiRecentLogs(limit = 40): Observable<any> {
+    const end = Date.now() * 1e6;
+    const start = end - 30 * 60 * 1e9; // last 30 min, in nanoseconds
+    return this.http.get(`${API_ORIGIN}/loki/loki/api/v1/query_range`, {
+      params: new HttpParams()
+        .set('query', '{container=~".+"}')
+        .set('limit', limit)
+        .set('start', start)
+        .set('end', end),
+    });
+  }
+  adminDbStatus(): Observable<any> {
+    return this.http.get(`${API}/admin/db-status`, { headers: this.headers() });
+  }
+
   orderStreamUrl(orderId: number): string {
     if (this.auth.token) {
-      return `http://localhost:8000/api/v1/stream/orders/${orderId}?token=${this.auth.token}`;
+      return `http://localhost:8080/api/v1/stream/orders/${orderId}?token=${this.auth.token}`;
     }
-    return `http://localhost:8000/api/v1/stream/orders/${orderId}?customer_ref=${this.customerRef()}`;
+    return `http://localhost:8080/api/v1/stream/orders/${orderId}?customer_ref=${this.customerRef()}`;
   }
 
   kitchenStreamUrl(kitchenId: number): string {
     const t = this.auth.token ? `?token=${this.auth.token}` : '';
-    return `http://localhost:8000/api/v1/stream/kitchens/${kitchenId}${t}`;
+    return `http://localhost:8080/api/v1/stream/kitchens/${kitchenId}${t}`;
   }
 }

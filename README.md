@@ -40,8 +40,40 @@ python run.py                  # http://localhost:8000
 # or: docker compose -f infra/docker-compose.yml up -d relay consumer
 
 # 4. Frontend
-cd ../frontend && npm install && npx ng serve   # http://localhost:4200
+cd ../frontend && npm install && npx ng serve --host 0.0.0.0   # http://localhost:4200
 ```
+
+### Reverse proxy + load balancer
+
+`infra/nginx` (nginx) is the single entrypoint at **http://localhost:8080**:
+
+- `/api/*`, `/static/*` → two gunicorn API replicas (`api-a`, `api-b`),
+  round-robin; `X-Upstream` response header shows which replica served
+- SSE streams (`/api/v1/stream/*`) get `proxy_buffering off` + long timeouts
+- everything else → the Angular dev server on the host (`:4200`)
+
+The frontend's API base lives in `frontend/src/app/core/config.ts`
+(`API_ORIGIN`) — point it at `:8080` to go through the proxy or `:8000`
+to hit the dev server directly. The containerized replicas run gunicorn;
+the host `python run.py` dev server on `:8000` still works independently.
+Prometheus scrapes both replicas (`cloudkitchen-api-a/b` jobs) plus the
+host dev server.
+
+### Observability (included in `infra/docker-compose.yml`)
+
+| UI | URL | Credentials |
+|----|-----|-------------|
+| Grafana | http://localhost:3000 | `admin` / `admin` |
+| Prometheus | http://localhost:9090 | — |
+| API metrics | http://localhost:8000/metrics | Prometheus text (RED: req rate, 5xx, p50/p99) |
+
+Grafana ships with a provisioned **Cloud Kitchen — API & Infra** dashboard
+(request rate by route, error rate, latency percentiles, Redis memory/ops,
+container logs) plus Loki (logs) and Prometheus datasources. Promtail tails
+all Docker container logs into Loki (7-day retention). The Flask API runs on
+the host in dev, so its stdout isn't shipped to Loki — containerized workers
+(relay, consumer, postgres, redis) are covered; run the API in Docker or add
+a file-log shipper for full coverage.
 
 ### Demo accounts (seeded)
 

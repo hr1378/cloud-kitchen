@@ -3,6 +3,7 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterLink, ActivatedRoute } from '@angular/router';
 import { ApiService } from '../core/api.service';
+import { API_ORIGIN } from '../core/config';
 import { Kitchen } from '../core/models';
 
 interface SearchItem {
@@ -106,6 +107,6 @@ export class SearchComponent {
     });
   }
 
-  img(url?: string) { return url?.startsWith('/') ? `http://localhost:8000${url}` : url; }
+  img(url?: string) { return url?.startsWith('/') ? `${API_ORIGIN}${url}` : url; }
   money(v: string) { return `$${Number(v).toFixed(2)}`; }
 }

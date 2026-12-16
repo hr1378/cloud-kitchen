@@ -7,7 +7,7 @@
     <a routerLink="/cart">Cart</a>
     @if (auth.user(); as u) {
       @if (u.role === 'delivery_partner') { <a routerLink="/partner">Deliveries</a> }
-      @if (u.role === 'admin') { <a routerLink="/dashboard">Dashboard</a> <a routerLink="/admin">Admin</a> }
+      @if (u.role === 'admin') { <a routerLink="/dashboard">Dashboard</a> <a routerLink="/ops">Ops</a> <a routerLink="/admin">Admin</a> }
       @if (u.role === 'kitchen_operator' || u.role === 'chef') {
         @if (u.kitchen_id) { <a [routerLink]="['/kitchen', u.kitchen_id]">My kitchen</a> }
       }
@@ -21,3 +21,4 @@
 <main>
   <router-outlet />
 </main>
+<app-chat-widget />

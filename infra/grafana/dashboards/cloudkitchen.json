@@ -1,0 +1,89 @@
+{
+  "title": "Cloud Kitchen — API & Infra",
+  "uid": "cloudkitchen",
+  "tags": ["cloudkitchen"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": { "from": "now-6h", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Request rate by route",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "targets": [{
+        "expr": "sum by (route) (rate(http_requests_total[5m]))",
+        "legendFormat": "{{route}}"
+      }]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "5xx error rate",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "targets": [{
+        "expr": "sum(rate(http_errors_total[5m]))",
+        "legendFormat": "5xx/s"
+      }]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Latency p50 / p99 (ms)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "targets": [
+        { "expr": "max(http_request_duration_ms{quantile=\"0.5\"})", "legendFormat": "p50" },
+        { "expr": "max(http_request_duration_ms{quantile=\"0.99\"})", "legendFormat": "p99" }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Requests by status class",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "targets": [{
+        "expr": "sum(rate(http_requests_total[5m])) by (route)",
+        "legendFormat": "{{route}}"
+      }]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Redis memory used",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 16 },
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "targets": [{
+        "expr": "redis_memory_used_bytes",
+        "legendFormat": "memory"
+      }]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Redis clients & ops/s",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 16 },
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "targets": [
+        { "expr": "redis_connected_clients", "legendFormat": "clients" },
+        { "expr": "rate(redis_commands_processed_total[5m])", "legendFormat": "ops/s" }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "logs",
+      "title": "Worker / infra logs (Loki)",
+      "gridPos": { "h": 10, "w": 24, "x": 0, "y": 24 },
+      "datasource": { "type": "loki", "uid": "Loki" },
+      "targets": [{
+        "expr": "{container=~\".+\"}",
+        "legendFormat": "{{container}}"
+      }]
+    }
+  ]
+}

@@ -6,6 +6,7 @@ import { ApiService } from '../core/api.service';
 import { AuthService } from '../core/auth.service';
 import { SseService } from '../core/sse.service';
 import { Kitchen, MenuItem, NEXT_STATUS, Order } from '../core/models';
+import { API_ORIGIN } from '../core/config';
 
 interface QueueMessage {
   type: string;
@@ -208,7 +209,7 @@ export class KitchenQueueComponent implements OnInit, OnDestroy {
 
   imgUrl(path?: string | null): string {
     if (!path) return '';
-    return path.startsWith('http') ? path : `http://localhost:8000${path}`;
+    return path.startsWith('http') ? path : `${API_ORIGIN}${path}`;
   }
 
   togglePhotos() {

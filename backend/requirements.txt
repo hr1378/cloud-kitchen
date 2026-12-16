@@ -7,3 +7,4 @@ redis>=5.0,<6.0
 google-cloud-pubsub>=2.20,<3.0
 marshmallow>=3.21,<4.0
 python-dotenv>=1.0,<2.0
+gunicorn>=22.0,<24.0

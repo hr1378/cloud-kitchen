@@ -260,6 +260,24 @@ def assign_kitchen(user_id: int):
     return jsonify({"id": user_id, "kitchen_id": user.kitchen_id})
 
 
+@bp.get("/db-status")
+def db_status():
+    """Live DB connection info for the ops screen: server version, active
+    connections, this session's client address."""
+    from sqlalchemy import text
+    version = db.session.scalar(text("SELECT version()"))
+    active = db.session.scalar(text(
+        "SELECT count(*) FROM pg_stat_activity "
+        "WHERE datname = current_database() AND pid <> pg_backend_pid()"))
+    client_addr = db.session.scalar(text("SELECT inet_client_addr()"))
+    return jsonify({
+        "connected": True,
+        "version": (version or "").split(",")[0],
+        "active_connections": int(active or 0),
+        "client_addr": str(client_addr) if client_addr else None,
+    })
+
+
 # ---------- Delivery partners ----------
 
 @bp.get("/partners")

@@ -20,6 +20,7 @@ from app.models import (
 from werkzeug.security import generate_password_hash
 
 from app.services import order_service
+from app.services.dietary import CUISINE_BY_SLUG, infer_dietary_tags
 
 
 
@@ -34,6 +35,7 @@ def add_menu(kitchen, categories):
                 name=spec["name"], description=spec.get("desc"),
                 price=Decimal(spec["price"]), prep_time_minutes=spec.get("prep", 15),
                 daily_stock_limit=spec.get("stock"), image_url=spec.get("img"),
+                dietary_tags=spec.get("tags") or infer_dietary_tags(spec["name"], spec.get("desc")),
             )
             db.session.add(item)
             db.session.flush()
@@ -357,8 +359,28 @@ def seed_catalog(app):
             ])
             created.append(f"menu:{k_nonna2.name}")
 
+        backfill_catalog_tags()
         db.session.commit()
         return created
+
+
+def backfill_catalog_tags():
+    """Fill dietary_tags on items and cuisine_tags on kitchens that were
+    seeded before tagging existed. Idempotent — only fills empty values."""
+    n_items = n_kitchens = 0
+    for item in db.session.scalars(select(MenuItem).where(MenuItem.dietary_tags == [])).all():
+        tags = infer_dietary_tags(item.name, item.description)
+        if tags:
+            item.dietary_tags = tags
+            n_items += 1
+    for k in db.session.scalars(select(Kitchen).where(Kitchen.cuisine_tags == [])).all():
+        tags = CUISINE_BY_SLUG.get(k.slug)
+        if tags:
+            k.cuisine_tags = tags
+            n_kitchens += 1
+    if n_items or n_kitchens:
+        print(f"tags: inferred dietary_tags for {n_items} items, "
+              f"cuisine_tags for {n_kitchens} kitchens")
 
 
 ADDRESSES = [
