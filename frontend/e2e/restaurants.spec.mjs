@@ -1,18 +1,20 @@
 import { expect, test } from '@playwright/test';
 
 test('customer can browse and filter restaurants from the home route', async ({ page }) => {
-  await page.route('**/api/v1/kitchens/32', async route => {
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        id: 32, brand: null, name: 'Harbor Noodles', slug: 'harbor-noodles',
-        address: '9 Wharf Road', is_open: true, avg_prep_minutes: 25,
-        delivery_fee: '1.00', min_order_amount: '0.00', categories: [],
-      }),
-    });
-  });
   await page.route('**/api/v1/kitchens**', async route => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith('/kitchens/32')) {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          id: 32, brand: null, name: 'Harbor Noodles', slug: 'harbor-noodles',
+          address: '9 Wharf Road', is_open: true, avg_prep_minutes: 25,
+          delivery_fee: '1.00', min_order_amount: '0.00', categories: [],
+        }),
+      });
+      return;
+    }
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
