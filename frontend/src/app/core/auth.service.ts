@@ -1,5 +1,5 @@
 import { Injectable, signal } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpHeaders } from '@angular/common/http';
 import { Observable, tap } from 'rxjs';
 import { API } from './config';
 
@@ -58,7 +58,8 @@ export class AuthService {
   logout() {
     const token = this.token;
     // fire-and-forget revoke; local state clears regardless
-    this.http.post(`${API}/auth/logout`, {}).subscribe({ error: () => {} });
+    const headers = token ? new HttpHeaders({ Authorization: `Bearer ${token}` }) : undefined;
+    this.http.post(`${API}/auth/logout`, {}, { headers }).subscribe({ error: () => {} });
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(USER_KEY);
     this._user.set(null);

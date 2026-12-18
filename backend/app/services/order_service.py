@@ -21,8 +21,8 @@ from sqlalchemy.orm import selectinload
 
 from ..extensions import db
 from ..models import (
-    ItemOptionGroup, Kitchen, MenuItem, Order, OrderEvent, OrderItem, Payment,
-    Promotion, ORDER_TRANSITIONS, TERMINAL_STATUSES,
+    Delivery, ItemOptionGroup, Kitchen, MenuItem, Order, OrderEvent, OrderItem,
+    Payment, Promotion, ORDER_TRANSITIONS, TERMINAL_STATUSES,
 )
 from . import events
 from . import payments
@@ -387,8 +387,30 @@ def transition_order(order_id: int, to_status: str, actor: str,
     return order
 
 
+def _cancel_open_deliveries(order: Order):
+    """Cancelling an order must also cancel its in-flight delivery, or the
+    courier keeps driving food for a dead order."""
+    d = db.session.scalar(
+        select(Delivery)
+        .where(Delivery.order_id == order.id,
+               Delivery.status.in_(("UNASSIGNED", "ASSIGNED", "PICKED_UP")))
+        .with_for_update()
+    )
+    if d is None:
+        return
+    frm = d.status
+    d.status = "CANCELLED"
+    d.version += 1
+    events.emit(
+        "delivery.status_changed", "delivery", d.id, ordering_key=str(d.order_id),
+        delivery_id=d.id, order_id=d.order_id, partner_id=d.partner_id,
+        from_status=frm, to_status="CANCELLED",
+    )
+
+
 def _handle_cancellation(order: Order):
-    """Refund captured payment and restock items on cancellation."""
+    """Refund captured payment, cancel any open delivery, restock items."""
+    _cancel_open_deliveries(order)
     if order.payment and order.payment.status == "CAPTURED" and order.payment.provider_ref:
         try:
             refund_ref = payments.refund(order.payment.provider_ref, order.payment.amount)

@@ -118,17 +118,31 @@ def transition_delivery(delivery_id: int, to_status: str, partner_id: int | None
         d.picked_up_at = now
     elif to_status == "DELIVERED":
         d.delivered_at = now
-        # delivered food => order completes (strong consistency boundary:
-        # order transition is a separate aggregate; emit event, consumer syncs)
-        if d.order and d.order.status == "OUT_FOR_DELIVERY":
-            from . import order_service
-            order_service.transition_order(
-                d.order.id, "DELIVERED", actor=actor,
-                note="delivery completed",
-            )
     elif to_status == "UNASSIGNED":  # reassignment
         d.partner_id = None
         d.assigned_at = None
+
+    # Keep the order aggregate in step with courier progress. Order transitions
+    # commit the shared session, so the delivery row update above is persisted
+    # with them — same pattern as the previous DELIVERED-only sync.
+    if d.order is not None and to_status in ("PICKED_UP", "DELIVERED"):
+        from . import order_service
+        if to_status == "PICKED_UP" and d.order.status == "READY":
+            order_service.transition_order(
+                d.order.id, "OUT_FOR_DELIVERY", actor=actor,
+                note="picked up by courier",
+            )
+        elif to_status == "DELIVERED":
+            if d.order.status == "READY":
+                order_service.transition_order(
+                    d.order.id, "OUT_FOR_DELIVERY", actor=actor,
+                    note="delivery completed",
+                )
+            if d.order.status == "OUT_FOR_DELIVERY":
+                order_service.transition_order(
+                    d.order.id, "DELIVERED", actor=actor,
+                    note="delivery completed",
+                )
 
     events.emit(
         "delivery.status_changed", "delivery", d.id, ordering_key=str(d.order_id),

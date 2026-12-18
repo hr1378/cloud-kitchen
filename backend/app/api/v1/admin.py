@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 from flask import Blueprint, jsonify, request
 from sqlalchemy import func, select
+from sqlalchemy.orm import selectinload
 
 from ...extensions import db
 from ...services import rbac
@@ -204,6 +205,47 @@ def analytics():
         "top_items": top_items,
         "per_kitchen": per_kitchen,
     })
+
+
+# ---------- Customers & order history ----------
+
+@bp.get("/customers")
+def list_customers():
+    """Registered customers with their recent order history across kitchens.
+    Owner view: one row per customer, orders newest-first."""
+    users = db.session.scalars(
+        select(User).where(User.role == "customer").order_by(User.email)
+    ).all()
+    out = []
+    for u in users:
+        orders = db.session.scalars(
+            select(Order)
+            .options(selectinload(Order.items), selectinload(Order.kitchen))
+            .where(Order.customer_ref == f"user:{u.id}")
+            .order_by(Order.created_at.desc())
+            .limit(20)
+        ).all()
+        out.append({
+            "id": u.id,
+            "email": u.email,
+            "orders": [
+                {
+                    "id": o.id,
+                    "order_number": o.order_number,
+                    "kitchen": o.kitchen.name if o.kitchen else None,
+                    "status": o.status,
+                    "total": str(o.total),
+                    "version": o.version,
+                    "created_at": o.created_at.isoformat() if o.created_at else None,
+                    "items": [
+                        {"name": i.name, "quantity": i.quantity}
+                        for i in o.items
+                    ],
+                }
+                for o in orders
+            ],
+        })
+    return jsonify({"customers": out})
 
 
 # ---------- User / role management ----------

@@ -160,6 +160,9 @@ def order_stream(order_id):
     if user is not None:
         if not rbac.order_belongs_to_customer(order):
             return _stream_forbidden()
+        if (user.role in rbac.KITCHEN_STAFF_ROLES
+                and not rbac.user_manages_kitchen(user, order.kitchen_id)):
+            return _stream_forbidden()
     else:
         # guests: EventSource can't send headers — match customer_ref param
         ref = request.args.get("customer_ref") or request.headers.get("X-Customer-Ref")
@@ -177,6 +180,10 @@ def kitchen_stream(kitchen_id):
     user = rbac.current_user()
     if user is None or user.role == "customer":
         return _stream_forbidden()
+    if user.role in rbac.KITCHEN_STAFF_ROLES:
+        denied = rbac.require_kitchen_access(kitchen_id, roles=rbac.KITCHEN_STAFF_ROLES)
+        if denied is not None:
+            return denied
     return Response(
         stream_with_context(_stream(order_id=None, kitchen_id=kitchen_id)),
         mimetype="text/event-stream",

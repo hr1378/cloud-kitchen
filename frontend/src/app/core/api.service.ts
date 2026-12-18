@@ -44,8 +44,10 @@ export class ApiService {
     items: unknown[];
     delivery_address: Record<string, string>;
     delivery_notes?: string;
-  }): Observable<Order> {
-    return this.http.post<Order>(`${API}/orders`, body, { headers: this.headers() });
+  }, idempotencyKey?: string): Observable<Order> {
+    let headers = this.headers();
+    if (idempotencyKey) headers = headers.set('Idempotency-Key', idempotencyKey);
+    return this.http.post<Order>(`${API}/orders`, body, { headers });
   }
 
   getOrder(id: number): Observable<Order> {
@@ -133,6 +135,9 @@ export class ApiService {
   }
 
   // ---- admin ----
+  adminCustomers(): Observable<{ customers: any[] }> {
+    return this.http.get<{ customers: any[] }>(`${API}/admin/customers`, { headers: this.headers() });
+  }
   adminUsers(): Observable<{ users: any[] }> {
     return this.http.get<{ users: any[] }>(`${API}/admin/users`, { headers: this.headers() });
   }
@@ -194,14 +199,15 @@ export class ApiService {
   }
 
   orderStreamUrl(orderId: number): string {
+    const path = `/api/v1/stream/orders/${orderId}`;
     if (this.auth.token) {
-      return `http://localhost:8080/api/v1/stream/orders/${orderId}?token=${this.auth.token}`;
+      return `${API_ORIGIN}${path}?token=${encodeURIComponent(this.auth.token)}`;
     }
-    return `http://localhost:8080/api/v1/stream/orders/${orderId}?customer_ref=${this.customerRef()}`;
+    return `${API_ORIGIN}${path}?customer_ref=${encodeURIComponent(this.customerRef())}`;
   }
 
   kitchenStreamUrl(kitchenId: number): string {
-    const t = this.auth.token ? `?token=${this.auth.token}` : '';
-    return `http://localhost:8080/api/v1/stream/kitchens/${kitchenId}${t}`;
+    const t = this.auth.token ? `?token=${encodeURIComponent(this.auth.token)}` : '';
+    return `${API_ORIGIN}/api/v1/stream/kitchens/${kitchenId}${t}`;
   }
 }

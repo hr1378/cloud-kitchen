@@ -62,6 +62,11 @@ def register_middleware(app: Flask):
 
     @app.errorhandler(Exception)
     def _unhandled(e):
+        from werkzeug.exceptions import HTTPException
+        if isinstance(e, HTTPException):
+            # Routing/HTTP errors (404, 405, ...) keep their real status
+            return jsonify({"error": {"code": e.name or "HTTP_ERROR",
+                                      "message": e.description}}), e.code
         log.exception("unhandled error request_id=%s", getattr(g, "request_id", "?"))
         return jsonify({"error": {"code": "INTERNAL", "message": "Internal server error"}}), 500
 

@@ -107,6 +107,17 @@ def quote():
     })
 
 
+def _staff_outside_kitchen(order):
+    """Kitchen staff may only read/cancel orders of their assigned kitchen
+    (admins bypass). Returns a 404 response or None — mirrors the
+    ORDER_NOT_FOUND convention so cross-kitchen orders aren't revealed."""
+    user = rbac.current_user()
+    if (user is not None and user.role in rbac.KITCHEN_STAFF_ROLES
+            and not rbac.user_manages_kitchen(user, order.kitchen_id)):
+        return jsonify({"error": {"code": "ORDER_NOT_FOUND", "message": "Order not found"}}), 404
+    return None
+
+
 @bp.get("/<int:order_id>")
 def get_order(order_id):
     order = order_service.get_order(order_id)
@@ -115,6 +126,9 @@ def get_order(order_id):
     if not rbac.order_belongs_to_customer(order):
         # IDOR protection: don't reveal existence to unauthorized users
         return jsonify({"error": {"code": "ORDER_NOT_FOUND", "message": "Order not found"}}), 404
+    denied = _staff_outside_kitchen(order)
+    if denied is not None:
+        return denied
     return jsonify(order_json(order, include_events=True, include_payment=True))
 
 
@@ -135,6 +149,9 @@ def cancel_order(order_id):
     order = order_service.get_order(order_id)
     if order is None or not rbac.order_belongs_to_customer(order):
         return jsonify({"error": {"code": "ORDER_NOT_FOUND", "message": "Order not found"}}), 404
+    denied = _staff_outside_kitchen(order)
+    if denied is not None:
+        return denied
     user = rbac.current_user()
     try:
         order = order_service.transition_order(
@@ -158,7 +175,7 @@ def transition(order_id):
     body = request.get_json(silent=True) or {}
     to_status = (body.get("to_status") or "").upper()
     user = rbac.current_user()
-    if user is None or user.role == "customer":
+    if user is None or user.role not in ("admin",) + rbac.KITCHEN_STAFF_ROLES:
         return jsonify({"error": {"code": "FORBIDDEN", "message": "Kitchen/admin role required"}}), 403
     if user.role in rbac.KITCHEN_STAFF_ROLES:
         existing = order_service.get_order(order_id)
@@ -186,7 +203,7 @@ def transition(order_id):
 @bp.get("/kitchen/<int:kitchen_id>/queue")
 def kitchen_queue(kitchen_id):
     user = rbac.current_user()
-    if user is None or user.role == "customer":
+    if user is None or user.role not in ("admin",) + rbac.KITCHEN_STAFF_ROLES:
         return jsonify({"error": {"code": "FORBIDDEN", "message": "Kitchen/admin role required"}}), 403
     if user.role in rbac.KITCHEN_STAFF_ROLES:
         denied = rbac.require_kitchen_access(kitchen_id, roles=rbac.KITCHEN_STAFF_ROLES)

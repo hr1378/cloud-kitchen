@@ -7,7 +7,7 @@ from sqlalchemy.orm import selectinload
 
 from ...extensions import db
 from ...models import ItemOptionGroup, Kitchen, MenuCategory, MenuItem
-from ...services import rbac
+from ...services import cache, rbac
 from .serializers import item_json, kitchen_json
 
 bp = Blueprint("menus", __name__, url_prefix="/menus")
@@ -87,6 +87,7 @@ def upload_item_image(kitchen_id: int, item_id: int):
     rbac.audit(user.email if user else "system", "menu_item.image.upload",
                "menu_item", item_id, {"kitchen_id": kitchen_id, "file": fname})
     db.session.commit()
+    cache.cache_delete(f"kitchen:{kitchen_id}")
     return jsonify(item_json(item))
 
 
@@ -113,4 +114,5 @@ def reset_item_image(kitchen_id: int, item_id: int):
     rbac.audit(user.email if user else "system", "menu_item.image.reset",
                "menu_item", item_id, {"kitchen_id": kitchen_id})
     db.session.commit()
+    cache.cache_delete(f"kitchen:{kitchen_id}")
     return jsonify(item_json(item))

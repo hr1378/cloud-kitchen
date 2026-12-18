@@ -144,6 +144,10 @@ export class CheckoutComponent implements OnInit {
     return !!this.addr.line1 && !!this.addr.city && !!this.quote() && this.lines().length > 0;
   }
 
+  // One key per checkout visit: retries after a lost response replay the
+  // stored result instead of double-charging (backend Idempotency-Key).
+  private idemKey = crypto.randomUUID();
+
   placeOrder() {
     const kid = this.kitchenId();
     if (!kid || this.submitting()) return;
@@ -160,7 +164,7 @@ export class CheckoutComponent implements OnInit {
         instructions: this.addr.instructions || undefined,
       } as Record<string, string>,
       delivery_notes: this.notes || undefined,
-    }).subscribe({
+    }, this.idemKey).subscribe({
       next: o => {
         this.cart.clear();
         this.router.navigate(['/orders', o.id]);
