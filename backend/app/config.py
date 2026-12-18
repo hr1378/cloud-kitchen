@@ -28,10 +28,13 @@ class Config:
     # SSE: poll the DB every N seconds as a fallback alongside pub/sub wakeups
     SSE_POLL_INTERVAL_SECONDS = float(_env("SSE_POLL_INTERVAL", "2"))
 
-    CORS_ORIGINS = _env("CORS_ORIGINS", "http://localhost:4200,http://localhost:4300").split(",")
+    CORS_ORIGINS = [origin.strip() for origin in _env(
+        "CORS_ORIGINS", "http://localhost:4200,http://localhost:4300"
+    ).split(",") if origin.strip()]
 
     # Stub payments: never enabled in production without a real provider
     PAYMENTS_MOCK = _env("PAYMENTS_MOCK", "true").lower() == "true"
+    ENVIRONMENT = _env("APP_ENV", "development").lower()
 
 
 class TestingConfig(Config):

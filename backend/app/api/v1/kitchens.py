@@ -5,7 +5,7 @@ from sqlalchemy.orm import selectinload
 from ...extensions import db
 from ...models import ItemOptionGroup, Kitchen, MenuCategory, MenuItem
 from ...services import cache
-from ...services.order_service import OrderError
+from ...services import rbac
 from .serializers import kitchen_json
 
 bp = Blueprint("kitchens", __name__, url_prefix="/kitchens")
@@ -70,6 +70,9 @@ def get_kitchen(kitchen_id):
 def kitchen_dashboard(kitchen_id):
     """API composition: kitchen profile + CQRS read-model stats in one call,
     avoiding chatty fan-out from the client."""
+    denied = rbac.require_kitchen_access(kitchen_id, roles=rbac.KITCHEN_STAFF_ROLES)
+    if denied is not None:
+        return denied
     kitchen = db.session.scalar(
         select(Kitchen).options(selectinload(Kitchen.brand)).where(Kitchen.id == kitchen_id)
     )

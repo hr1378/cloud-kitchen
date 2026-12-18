@@ -1,11 +1,11 @@
 :host { display: block; }
 .topbar {
   display: flex; justify-content: space-between; align-items: center;
-  padding: .8rem 1.5rem; background: #fff; border-bottom: 1px solid #e9ecef;
+  padding: .9rem max(1.25rem, calc((100vw - 1100px) / 2)); background: #fffdf9; border-bottom: 1px solid #e9e4da;
 }
-.brand { font-weight: 800; font-size: 1.15rem; color: #e8590c; text-decoration: none; }
-nav { display: flex; gap: 1.25rem; }
-nav a { color: #495057; text-decoration: none; font-size: .95rem; }
-nav a:hover { color: #e8590c; }
+.brand { font-weight: 800; font-size: 1.15rem; color: #9a4b2d; text-decoration: none; letter-spacing: -.03em; }
+nav { display: flex; gap: 1.15rem; align-items: center; flex-wrap: wrap; justify-content: end; }
+nav a { color: #55564f; text-decoration: none; font-size: .9rem; }
+nav a:hover { color: #a75030; }
 nav a { cursor: pointer; }
 .who { color: #868e96; font-size: .9rem; align-self: center; }

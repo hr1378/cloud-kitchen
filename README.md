@@ -41,6 +41,7 @@ python run.py                  # http://localhost:8000
 
 # 4. Frontend
 cd ../frontend && npm install && npx ng serve --host 0.0.0.0   # http://localhost:4200
+# `ng serve` proxies /api and /static to Flask on :8000 (proxy.conf.json).
 ```
 
 ### Reverse proxy + load balancer

@@ -1,6 +1,6 @@
 import { Injectable, signal } from '@angular/core';
 import { HttpClient, HttpHeaders } from '@angular/common/http';
-import { Observable, tap } from 'rxjs';
+import { Observable, Subject, tap } from 'rxjs';
 import { API } from './config';
 
 const TOKEN_KEY = 'ck-auth-token';
@@ -22,6 +22,8 @@ interface AuthResponse {
 export class AuthService {
   private readonly _user = signal<AuthUser | null>(this.loadUser());
   readonly user = this._user.asReadonly();
+  private readonly _authChanges = new Subject<AuthUser | null>();
+  readonly authChanges = this._authChanges.asObservable();
   readonly isLoggedIn = () => this._user() !== null;
 
   constructor(private http: HttpClient) {}
@@ -43,6 +45,7 @@ export class AuthService {
     localStorage.setItem(TOKEN_KEY, res.token);
     localStorage.setItem(USER_KEY, JSON.stringify(res.user));
     this._user.set(res.user);
+    this._authChanges.next(res.user);
   }
 
   login(email: string, password: string): Observable<AuthResponse> {
@@ -63,5 +66,6 @@ export class AuthService {
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(USER_KEY);
     this._user.set(null);
+    this._authChanges.next(null);
   }
 }

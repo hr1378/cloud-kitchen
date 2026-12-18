@@ -1,7 +1,7 @@
 import { Component, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { Router, RouterLink } from '@angular/router';
+import { Router, RouterLink, ActivatedRoute } from '@angular/router';
 import { AuthService, AuthUser } from '../core/auth.service';
 
 type Portal = 'customer' | 'employee' | 'partner';
@@ -115,6 +115,7 @@ const PORTAL_LABELS: Record<Portal, string> = {
 export class LoginComponent {
   private auth = inject(AuthService);
   private router = inject(Router);
+  private route = inject(ActivatedRoute);
 
   portal = signal<Portal>('customer');
   mode = signal<'login' | 'register'>('login');
@@ -150,6 +151,11 @@ export class LoginComponent {
   }
 
   private afterLogin(user: AuthUser) {
+    const returnUrl = this.route.snapshot.queryParamMap.get('returnUrl');
+    if (returnUrl && returnUrl.startsWith('/') && !returnUrl.startsWith('//')) {
+      this.router.navigateByUrl(returnUrl);
+      return;
+    }
     switch (user.role) {
       case 'delivery_partner':
         this.router.navigate(['/partner']);

@@ -3,6 +3,7 @@
 import functools
 
 from flask import g, jsonify, request
+from sqlalchemy import select
 
 from ..extensions import db
 from ..models import Order, User
@@ -82,8 +83,22 @@ def order_belongs_to_customer(order: Order) -> bool:
     user = current_user()
     if user is None:
         return False
-    if user.role in ("admin", "kitchen_operator", "chef", "delivery_partner"):
+    if user.role == "admin":
         return True
+    if user.role in KITCHEN_STAFF_ROLES:
+        return user_manages_kitchen(user, order.kitchen_id)
+    if user.role == "delivery_partner":
+        from ..models import Delivery, DeliveryPartner
+        partner = db.session.scalar(
+            select(DeliveryPartner).where(DeliveryPartner.user_id == user.id)
+        )
+        if partner is None:
+            return False
+        return db.session.scalar(
+            select(Delivery.id).where(
+                Delivery.order_id == order.id, Delivery.partner_id == partner.id
+            )
+        ) is not None
     return order.customer_ref == f"user:{user.id}"
 
 

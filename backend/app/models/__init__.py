@@ -462,8 +462,8 @@ class IdempotencyKey(TimestampMixin, db.Model):
 
     key: Mapped[str] = mapped_column(String(120), primary_key=True)
     endpoint: Mapped[str] = mapped_column(String(80), nullable=False)
-    response_status: Mapped[int] = mapped_column(Integer, nullable=False)
-    response_body: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    response_status: Mapped[int | None] = mapped_column(Integer)
+    response_body: Mapped[dict | None] = mapped_column(JSONB)
     # NULL while in-flight; set when response is stored (detects concurrent dupes)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 

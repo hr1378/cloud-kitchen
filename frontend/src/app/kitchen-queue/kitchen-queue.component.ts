@@ -26,6 +26,7 @@ const STATUS_ORDER = ['PENDING', 'CONFIRMED', 'PREPARING', 'READY', 'OUT_FOR_DEL
       <a routerLink="/">← Customer view</a>
     </div>
 
+    <button class="refresh" (click)="load()" [disabled]="loading()">{{ loading() ? 'Refreshing…' : 'Refresh queue' }}</button>
     <div class="board">
       @for (col of columns; track col.status) {
         <div class="column">
@@ -39,12 +40,12 @@ const STATUS_ORDER = ['PENDING', 'CONFIRMED', 'PREPARING', 'READY', 'OUT_FOR_DEL
               <div class="muted">{{ itemCount(o) }} item(s) · v{{ o.version }}</div>
               <div class="actions">
                 @if (o.status === 'PENDING') {
-                  <button class="primary" (click)="advance(o, 'CONFIRMED')">Accept</button>
+                  <button class="primary" (click)="advance(o, 'CONFIRMED')" [disabled]="busyOrder() === o.id">Accept</button>
                 }
                 @if (next(o.status); as ns) {
-                  <button class="primary" (click)="advance(o, ns)">{{ label(ns) }}</button>
+                  <button class="primary" (click)="advance(o, ns)" [disabled]="busyOrder() === o.id">{{ busyOrder() === o.id ? 'Saving…' : label(ns) }}</button>
                 }
-                <button class="danger" (click)="cancel(o)">Cancel</button>
+                <button class="danger" (click)="cancel(o)" [disabled]="busyOrder() === o.id">Cancel</button>
                 <a class="link" [routerLink]="['/orders', o.id]">Details</a>
               </div>
             </div>
@@ -98,6 +99,7 @@ const STATUS_ORDER = ['PENDING', 'CONFIRMED', 'PREPARING', 'READY', 'OUT_FOR_DEL
   `,
   styles: [`
     .head { display: flex; align-items: baseline; gap: 1rem; }
+    .refresh { margin: .4rem 0; border: 1px solid #ded9cf; background: #fff; border-radius: 8px; padding: .5rem .75rem; cursor: pointer; }
     .muted { color: #868e96; font-size: .85rem; }
     .board { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; margin-top: 1rem; }
     .column { background: #f8f9fa; border-radius: 12px; padding: .75rem; min-height: 200px; }
@@ -135,8 +137,12 @@ export class KitchenQueueComponent implements OnInit, OnDestroy {
   kitchenId = 0;
   orders = signal<Order[]>([]);
   error = signal<string | null>(null);
+  loading = signal(false);
+  busyOrder = signal<number | null>(null);
   columns = STATUS_ORDER.map(status => ({ status, orders: [] as Order[] }));
   private subs: Subscription[] = [];
+  private pollTimer?: ReturnType<typeof setInterval>;
+  private lastQueueSignature = '';
 
   menu = signal<Kitchen | null>(null);
   showPhotos = signal(false);
@@ -153,27 +159,36 @@ export class KitchenQueueComponent implements OnInit, OnDestroy {
       this.sse.stream<QueueMessage>(this.api.kitchenStreamUrl(this.kitchenId)).subscribe({
         next: m => {
           if (m.type === 'queue' && m.orders) {
-            // Queue snapshots carry summary fields only; hydrate full orders lazily via load()
-            this.load();
+            const signature = m.orders.map(o => `${o.id}:${o.status}:${o.version}`).join('|');
+            if (signature !== this.lastQueueSignature) {
+              this.lastQueueSignature = signature;
+              this.load();
+            }
           }
         },
         error: () => {},
       }),
     );
+    this.pollTimer = setInterval(() => this.load(), 30000);
   }
 
-  ngOnDestroy() { this.subs.forEach(s => s.unsubscribe()); }
+  ngOnDestroy() { this.subs.forEach(s => s.unsubscribe()); if (this.pollTimer) clearInterval(this.pollTimer); }
 
-  private load() {
+  load() {
+    if (this.loading()) return;
+    this.loading.set(true);
+    this.error.set(null);
     this.api.kitchenQueue(this.kitchenId).subscribe({
       next: r => {
         this.orders.set(r.orders);
+        this.lastQueueSignature = r.orders.map(o => `${o.id}:${o.status}:${o.version}`).join('|');
         this.columns = STATUS_ORDER.map(status => ({
           status,
           orders: r.orders.filter(o => o.status === status),
         }));
+        this.loading.set(false);
       },
-      error: e => this.error.set(e.error?.error?.message || 'Failed to load queue'),
+      error: e => { this.error.set(e.error?.error?.message || 'Failed to load queue'); this.loading.set(false); },
     });
   }
 
@@ -182,17 +197,20 @@ export class KitchenQueueComponent implements OnInit, OnDestroy {
   next(status: string) { return NEXT_STATUS[status]; }
 
   advance(o: Order, to: string) {
+    if (this.busyOrder()) return;
+    this.busyOrder.set(o.id);
     this.api.transitionOrder(o.id, to, o.version).subscribe({
-      next: () => this.load(),
-      error: e => this.error.set(e.error?.error?.message || 'Transition failed'),
+      next: () => { this.busyOrder.set(null); this.load(); },
+      error: e => { this.busyOrder.set(null); this.error.set(e.error?.error?.message || 'Transition failed'); },
     });
   }
 
   cancel(o: Order) {
     if (!confirm(`Cancel order ${o.order_number}?`)) return;
+    this.busyOrder.set(o.id);
     this.api.cancelOrder(o.id, o.version, 'kitchen cancelled').subscribe({
-      next: () => this.load(),
-      error: e => this.error.set(e.error?.error?.message || 'Cancel failed'),
+      next: () => { this.busyOrder.set(null); this.load(); },
+      error: e => { this.busyOrder.set(null); this.error.set(e.error?.error?.message || 'Cancel failed'); },
     });
   }
 

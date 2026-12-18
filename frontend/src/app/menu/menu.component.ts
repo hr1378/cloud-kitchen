@@ -1,6 +1,7 @@
 import { Component, inject, signal, OnInit, computed } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ActivatedRoute, RouterLink } from '@angular/router';
+import { AuthService } from '../core/auth.service';
 import { ApiService } from '../core/api.service';
 import { API_ORIGIN } from '../core/config';
 import { CartService } from '../core/cart.service';
@@ -18,6 +19,7 @@ interface DraftSelection {
   imports: [CommonModule, RouterLink],
   template: `
     @if (kitchen(); as k) {
+      <a class="back" routerLink="/restaurants">← All restaurants</a>
       <div class="head">
         <div>
           <h1>{{ k.name }}</h1>
@@ -33,7 +35,7 @@ interface DraftSelection {
         <h2>{{ cat.name }}</h2>
         <div class="items">
           @for (item of cat.items; track item.id) {
-            <button class="item" (click)="openItem(item)" [disabled]="!k.is_open">
+            <button class="item" (click)="openItem(item)" [disabled]="!k.is_open || item.is_available === false" [attr.aria-label]="'Customize ' + item.name + ', ' + money(item.price)">
               @if (item.image_url) {
                 <img class="thumb" [src]="imgUrl(item.image_url)" [alt]="item.name" loading="lazy" />
               }
@@ -42,15 +44,19 @@ interface DraftSelection {
                 @if (item.description) { <div class="muted">{{ item.description }}</div> }
                 @if (item.option_groups.length) { <div class="muted small">Customizable</div> }
               </div>
-              <span class="price">{{ money(item.price) }}</span>
+              <span class="price">{{ item.is_available === false ? 'Sold out' : money(item.price) }}</span>
             </button>
           }
         </div>
       }
 
-      @if (cartCount() > 0) {
-        <a class="cart-bar" routerLink="/cart">View cart ({{ cartCount() }})</a>
+      @if (cartCount() > 0 && auth.user()?.role === 'customer') {
+        <a class="cart-bar" routerLink="/cart"><span>{{ cartCount() }} {{ cartCount() === 1 ? 'item' : 'items' }}</span><strong>View cart →</strong></a>
       }
+      @if (cartCount() > 0 && auth.user()?.role !== 'customer') {
+        <a class="cart-bar" [routerLink]="['/login']" [queryParams]="{ returnUrl: '/cart' }"><span>{{ cartCount() }} {{ cartCount() === 1 ? 'item' : 'items' }}</span><strong>Sign in to save →</strong></a>
+      }
+      @if (cartError()) { <div class="cart-error" role="alert">{{ cartError() }}</div> }
     } @else if (loading()) {
       <p>Loading menu…</p>
     } @else {
@@ -99,6 +105,7 @@ interface DraftSelection {
     }
   `,
   styles: [`
+    .back { display: inline-block; margin-bottom: 1rem; color: #985139; text-decoration: none; font-size: .88rem; }
     .head { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; }
     .badge { font-size: .75rem; padding: .2rem .6rem; border-radius: 999px; background: #d3f9d8; color: #2b8a3e; white-space: nowrap; }
     .badge.closed { background: #ffe3e3; color: #c92a2a; }
@@ -112,8 +119,9 @@ interface DraftSelection {
     .item:hover { border-color: #e8590c; }
     .item:disabled { opacity: .5; cursor: default; }
     .price { font-weight: 600; white-space: nowrap; }
-    .cart-bar { position: fixed; bottom: 1.5rem; right: 1.5rem; background: #e8590c; color: #fff;
-      padding: .8rem 1.4rem; border-radius: 999px; text-decoration: none; font-weight: 600; box-shadow: 0 4px 14px rgba(0,0,0,.2); }
+    .cart-bar { position: fixed; bottom: 1rem; left: 50%; transform: translateX(-50%); display: flex; justify-content: space-between; gap: 2rem; min-width: min(420px, calc(100vw - 2rem)); background: #344e41; color: #fff;
+      padding: .9rem 1.1rem; border-radius: 12px; text-decoration: none; font-weight: 600; box-shadow: 0 8px 28px rgba(0,0,0,.2); }
+    .cart-error { position: fixed; z-index: 11; bottom: 5rem; left: 50%; transform: translateX(-50%); background: #fff3ed; color: #923d22; border: 1px solid #e9c3b1; border-radius: 10px; padding: .7rem 1rem; width: min(440px, calc(100vw - 2rem)); box-shadow: 0 6px 20px #0002; }
     .overlay { position: fixed; inset: 0; background: rgba(0,0,0,.4); display: flex; align-items: center; justify-content: center; z-index: 10; }
     .dialog { background: #fff; border-radius: 12px; padding: 1.5rem; width: min(480px, 92vw); max-height: 85vh; overflow: auto; }
     fieldset { border: 1px solid #e9ecef; border-radius: 8px; margin: .75rem 0; }
@@ -132,10 +140,12 @@ export class MenuComponent implements OnInit {
   private route = inject(ActivatedRoute);
   private api = inject(ApiService);
   private cart = inject(CartService);
+  auth = inject(AuthService);
 
   kitchen = signal<Kitchen | null>(null);
   loading = signal(true);
   draft = signal<DraftSelection | null>(null);
+  cartError = signal<string | null>(null);
   cartCount = this.cart.count;
   protected readonly Number = Number;
 
@@ -234,14 +244,19 @@ export class MenuComponent implements OnInit {
         }
       }
     }
-    this.cart.add({
+    const added = this.cart.add({
       menu_item_id: d.item.id,
       name: d.item.name,
       unit_price: this.unitPrice(d).toFixed(2),
       quantity: d.qty,
       options,
       options_label: labels.join(', '),
-    });
+      }, k.id);
+    if (!added) {
+      this.cartError.set('Your cart has items from another restaurant. Clear it before starting a new order.');
+      setTimeout(() => this.cartError.set(null), 4500);
+      return;
+    }
     this.closeDraft();
   }
 }

@@ -49,6 +49,7 @@ def item_json(i):
         "price": _dec(i.price),
         "image_url": i.image_url or food_images.image_for(i.name),
         "prep_time_minutes": i.prep_time_minutes,
+        "is_available": i.is_available,
         "option_groups": [
             {
                 "id": g.id,

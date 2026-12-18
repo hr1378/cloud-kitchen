@@ -158,10 +158,9 @@ def order_stream(order_id):
         return jsonify({"error": {"code": "ORDER_NOT_FOUND", "message": "Order not found"}}), 404
     user = rbac.current_user()
     if user is not None:
-        if not rbac.order_belongs_to_customer(order):
-            return _stream_forbidden()
-        if (user.role in rbac.KITCHEN_STAFF_ROLES
-                and not rbac.user_manages_kitchen(user, order.kitchen_id)):
+        if (not rbac.order_belongs_to_customer(order)
+                and not (user.role in rbac.KITCHEN_STAFF_ROLES
+                         and rbac.user_manages_kitchen(user, order.kitchen_id))):
             return _stream_forbidden()
     else:
         # guests: EventSource can't send headers — match customer_ref param

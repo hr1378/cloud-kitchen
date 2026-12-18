@@ -2,7 +2,13 @@
 body {
   margin: 0;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  color: #212529;
-  background: #f8f9fa;
+  color: #292c25;
+  background: #f8f6f0;
 }
-main { max-width: 1100px; margin: 0 auto; padding: 1.5rem; }
+main { max-width: 1100px; margin: 0 auto; padding: 2rem 1.5rem; }
+
+@media (max-width: 700px) {
+  .topbar { align-items: flex-start !important; flex-direction: column; gap: .8rem; }
+  .topbar nav { justify-content: flex-start; gap: .9rem; }
+  main { padding: 1.4rem 1rem; }
+}

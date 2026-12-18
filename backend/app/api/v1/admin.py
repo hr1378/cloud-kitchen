@@ -1,5 +1,5 @@
 """Admin/ops endpoints: dead-letter inspection & replay, consumer lag,
-read-model stats. MVP: no auth — protect before production."""
+read-model stats. All administrative routes require an authenticated admin."""
 
 from datetime import datetime, timedelta, timezone
 
@@ -48,7 +48,10 @@ def list_dead_letters():
     q = select(DeadLetter).order_by(DeadLetter.id.desc())
     if request.args.get("pending") == "true":
         q = q.where(DeadLetter.replayed_at.is_(None))
-    limit = min(int(request.args.get("limit", 50)), 200)
+    try:
+        limit = min(max(int(request.args.get("limit", 50)), 1), 200)
+    except ValueError:
+        return jsonify({"error": {"code": "VALIDATION", "message": "limit must be an integer"}}), 400
     rows = db.session.scalars(q.limit(limit))
     return jsonify({"dead_letters": [_dlq_json(d) for d in rows]})
 
@@ -339,17 +342,27 @@ def create_partner():
     name = (body.get("name") or "").strip()
     if not name:
         return jsonify({"error": {"code": "VALIDATION", "message": "name required"}}), 400
+    user_id = body.get("user_id")
+    partner_user = db.session.get(User, user_id) if user_id else None
+    if user_id and (partner_user is None or partner_user.role not in ("customer", "delivery_partner")):
+        return jsonify({"error": {"code": "VALIDATION", "message": "user_id must refer to an existing customer or delivery partner"}}), 400
+    if partner_user and db.session.scalar(select(DeliveryPartner.id).where(DeliveryPartner.user_id == partner_user.id)):
+        return jsonify({"error": {"code": "CONFLICT", "message": "User already has a delivery partner profile"}}), 409
+    try:
+        max_concurrent = int(body.get("max_concurrent_deliveries") or 3)
+    except (TypeError, ValueError):
+        return jsonify({"error": {"code": "VALIDATION", "message": "max_concurrent_deliveries must be a positive integer"}}), 400
+    if not 1 <= max_concurrent <= 20:
+        return jsonify({"error": {"code": "VALIDATION", "message": "max_concurrent_deliveries must be between 1 and 20"}}), 400
     partner = DeliveryPartner(
         name=name,
         phone=body.get("phone"),
         vehicle=body.get("vehicle"),
-        user_id=body.get("user_id"),
-        max_concurrent_deliveries=int(body.get("max_concurrent_deliveries") or 3),
+        user_id=partner_user.id if partner_user else None,
+        max_concurrent_deliveries=max_concurrent,
     )
-    if partner.user_id:
-        u = db.session.get(User, partner.user_id)
-        if u:
-            u.role = "delivery_partner"
+    if partner_user:
+        partner_user.role = "delivery_partner"
     db.session.add(partner)
     admin = rbac.current_user()
     rbac.audit(admin.email if admin else "system", "partner.create", "delivery_partner",
@@ -361,6 +374,9 @@ def create_partner():
 @bp.get("/kitchens/<int:kitchen_id>/stats")
 def kitchen_stats(kitchen_id: int):
     """CQRS read model — served from kitchen_order_stats projection."""
+    denied = rbac.require_kitchen_access(kitchen_id, roles=rbac.KITCHEN_STAFF_ROLES)
+    if denied is not None:
+        return denied
     row = db.session.get(KitchenOrderStats, kitchen_id)
     if row is None:
         return jsonify({

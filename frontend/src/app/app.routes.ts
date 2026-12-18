@@ -1,5 +1,4 @@
 import { Routes } from '@angular/router';
-import { KitchensComponent } from './kitchens/kitchens.component';
 import { MenuComponent } from './menu/menu.component';
 import { CheckoutComponent } from './checkout/checkout.component';
 import { OrderTrackingComponent } from './order-tracking/order-tracking.component';
@@ -13,8 +12,9 @@ import { OpsComponent } from './ops/ops.component';
 import { RestaurantsComponent } from './restaurants/restaurants.component';
 
 export const routes: Routes = [
-  { path: '', component: KitchensComponent },
+  { path: '', redirectTo: 'restaurants', pathMatch: 'full' },
   { path: 'restaurants', component: RestaurantsComponent },
+  { path: 'kitchens', redirectTo: 'restaurants', pathMatch: 'full' },
   { path: 'login', component: LoginComponent },
   { path: 'search', component: SearchComponent },
   { path: 'partner', component: PartnerComponent },
@@ -22,7 +22,7 @@ export const routes: Routes = [
   { path: 'dashboard', component: DashboardComponent },
   { path: 'ops', component: OpsComponent },
   { path: 'kitchens/:id', component: MenuComponent },
-  { path: 'cart', component: CheckoutComponent },
+  { path: 'cart', component: CheckoutComponent, data: { requiresCustomer: true } },
   { path: 'orders/:id', component: OrderTrackingComponent },
   { path: 'kitchen/:kitchenId', component: KitchenQueueComponent },
   { path: '**', redirectTo: '' },

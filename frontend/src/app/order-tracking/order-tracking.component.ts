@@ -18,7 +18,7 @@ interface SseMessage {
   template: `
     <div class="head">
       <h1>Order {{ order()?.order_number }}</h1>
-      <a routerLink="/">← Back</a>
+      <a routerLink="/restaurants">← Restaurants</a>
     </div>
 
     @if (order(); as o) {
@@ -90,12 +90,19 @@ interface SseMessage {
             <span class="muted">· {{ e.actor }}</span></li>
         }
       </ul>
+    } @else if (loading()) {
+      <div class="loading" role="status">Loading your order…</div>
     } @else {
-      <p>Loading order…</p>
+      <div class="not-found"><strong>We couldn’t find this order.</strong><p>{{ error() }}</p><a routerLink="/restaurants">Browse restaurants</a></div>
     }
   `,
   styles: [`
     .head { display: flex; justify-content: space-between; align-items: center; }
+    .head h1 { font: 500 clamp(1.8rem, 4vw, 2.5rem) Georgia, serif; letter-spacing: -.04em; }
+    .head a { color: #985139; text-decoration: none; }
+    .loading, .not-found { margin: 2rem 0; padding: 1.5rem; border: 1px solid #e7e3da; border-radius: 14px; background: white; color: #66675f; }
+    .not-found strong { color: #30332b; }
+    .not-found a { color: #985139; }
     .status-banner { display: flex; gap: 1.5rem; align-items: center; padding: 1rem 1.25rem;
       border-radius: 10px; margin: 1rem 0; background: #e7f5ff; }
     .status-delivered { background: #d3f9d8; }
@@ -132,9 +139,17 @@ export class OrderTrackingComponent implements OnInit, OnDestroy {
   flow = ORDER_STATUS_FLOW;
   private sub?: Subscription;
   private orderId = 0;
+  private pollTimer?: ReturnType<typeof setInterval>;
+  private loading = signal(true);
+  private pollInFlight = false;
 
   ngOnInit() {
     this.orderId = Number(this.route.snapshot.paramMap.get('id'));
+    if (!Number.isInteger(this.orderId) || this.orderId < 1) {
+      this.error.set('That order number is not valid.');
+      this.loading.set(false);
+      return;
+    }
     this.load();
     this.sub = this.sse.stream<SseMessage>(this.api.orderStreamUrl(this.orderId)).subscribe({
       next: m => {
@@ -144,13 +159,22 @@ export class OrderTrackingComponent implements OnInit, OnDestroy {
       error: () => {}, // SSE auto-reconnects; polling GET below covers gaps
     });
     // Safety net: refresh every 15s in case SSE drops silently
-    setInterval(() => this.load(), 15000);
+    this.pollTimer = setInterval(() => this.load(), 15000);
   }
 
-  ngOnDestroy() { this.sub?.unsubscribe(); }
+  ngOnDestroy() { this.sub?.unsubscribe(); if (this.pollTimer) clearInterval(this.pollTimer); }
 
   private load() {
-    this.api.getOrder(this.orderId).subscribe(o => this.order.set(o));
+    if (this.pollInFlight) return;
+    this.pollInFlight = true;
+    this.api.getOrder(this.orderId).subscribe({
+      next: o => { this.order.set(o); this.loading.set(false); this.error.set(null); this.pollInFlight = false; },
+      error: e => {
+        this.loading.set(false);
+        this.error.set(e.error?.error?.message || 'Could not load this order.');
+        this.pollInFlight = false;
+      },
+    });
   }
 
   money(v: string | number) { return `$${Number(v).toFixed(2)}`; }

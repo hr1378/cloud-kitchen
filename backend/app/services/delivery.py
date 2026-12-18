@@ -69,27 +69,35 @@ def assign_delivery(delivery_id: int, partner_id: int, actor: str) -> Delivery:
     partner = db.session.get(DeliveryPartner, partner_id)
     if partner is None or not partner.is_active:
         raise DeliveryError("PARTNER_NOT_FOUND", "Partner not found or inactive", 404)
-    # capacity check: count partner's active deliveries
-    active = db.session.scalar(
-        select(func.count(Delivery.id)).where(
-            Delivery.partner_id == partner_id,
-            Delivery.status.in_(["ASSIGNED", "PICKED_UP"]),
-        )
-    ) or 0
-    if active >= partner.max_concurrent_deliveries:
-        raise DeliveryError("PARTNER_AT_CAPACITY", "Partner at capacity", 409)
+    try:
+        # Serialize assignments to a partner so concurrent requests cannot
+        # exceed their active-delivery limit.
+        db.session.scalar(select(DeliveryPartner.id).where(
+            DeliveryPartner.id == partner_id
+        ).with_for_update())
+        active = db.session.scalar(
+            select(func.count(Delivery.id)).where(
+                Delivery.partner_id == partner_id,
+                Delivery.status.in_(["ASSIGNED", "PICKED_UP"]),
+            )
+        ) or 0
+        if active >= partner.max_concurrent_deliveries:
+            raise DeliveryError("PARTNER_AT_CAPACITY", "Partner at capacity", 409)
 
-    d.partner_id = partner_id
-    d.status = "ASSIGNED"
-    d.assigned_at = _utcnow()
-    d.version += 1
-    events.emit(
-        "delivery.status_changed", "delivery", d.id, ordering_key=str(d.order_id),
-        delivery_id=d.id, order_id=d.order_id, partner_id=partner_id,
-        from_status="UNASSIGNED", to_status="ASSIGNED",
-    )
-    db.session.commit()
-    return d
+        d.partner_id = partner_id
+        d.status = "ASSIGNED"
+        d.assigned_at = _utcnow()
+        d.version += 1
+        events.emit(
+            "delivery.status_changed", "delivery", d.id, ordering_key=str(d.order_id),
+            delivery_id=d.id, order_id=d.order_id, partner_id=partner_id,
+            from_status="UNASSIGNED", to_status="ASSIGNED",
+        )
+        db.session.commit()
+        return d
+    except Exception:
+        db.session.rollback()
+        raise
 
 
 def transition_delivery(delivery_id: int, to_status: str, partner_id: int | None = None,

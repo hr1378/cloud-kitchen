@@ -106,17 +106,19 @@ def price_cart(kitchen: Kitchen, lines: list[dict], promo_code: str | None = Non
     priced_lines = []
 
     for line in lines:
+        try:
+            qty = int(line.get("quantity"))
+        except (TypeError, ValueError, AttributeError):
+            raise OrderError("BAD_QUANTITY", "Quantity must be a whole number")
+        if qty < 1 or qty > 50:
+            raise OrderError("BAD_QUANTITY", "Quantity must be between 1 and 50")
         item = items.get(line["menu_item_id"])
         if item is None:
             raise OrderError("ITEM_NOT_FOUND", f"Menu item {line['menu_item_id']} not found in this kitchen", 404)
         if not item.is_available:
             raise OrderError("ITEM_UNAVAILABLE", f"'{item.name}' is currently unavailable", 409)
-        if item.daily_stock_limit is not None and item.sold_today + line["quantity"] > item.daily_stock_limit:
+        if item.daily_stock_limit is not None and item.sold_today + qty > item.daily_stock_limit:
             raise OrderError("OUT_OF_STOCK", f"'{item.name}' is out of stock for today", 409)
-
-        qty = int(line["quantity"])
-        if qty < 1 or qty > 50:
-            raise OrderError("BAD_QUANTITY", "Quantity must be between 1 and 50")
 
         unit_price = item.price
         chosen: list[dict] = []

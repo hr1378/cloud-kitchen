@@ -15,6 +15,14 @@ from .models import *  # noqa: F401,F403 — register models for migrations
 def create_app(config_object=Config):
     app = Flask(__name__)
     app.config.from_object(config_object)
+    if not app.config.get("TESTING") and app.config.get("ENVIRONMENT") == "production":
+        if app.config.get("PAYMENTS_MOCK", True):
+            raise RuntimeError("PAYMENTS_MOCK must be false in production")
+        if not app.config.get("FORCE_HTTPS", False):
+            raise RuntimeError("FORCE_HTTPS must be enabled in production")
+        origins = app.config.get("CORS_ORIGINS", [])
+        if not origins or any("localhost" in origin for origin in origins):
+            raise RuntimeError("CORS_ORIGINS must contain production origins only")
     app.config.setdefault("TAX_RATE", "0.08")
     app.config.setdefault("MAX_CONTENT_LENGTH", 8 * 1024 * 1024)
 

@@ -1,10 +1,9 @@
 <header class="topbar">
   <a class="brand" routerLink="/">Cloud Kitchen</a>
   <nav>
-    <a routerLink="/">Kitchens</a>
     <a routerLink="/restaurants">Restaurants</a>
     <a routerLink="/search">Search</a>
-    <a routerLink="/cart">Cart</a>
+    <a routerLink="/cart">Cart@if (auth.user()?.role === 'customer' && cartCount() > 0) { · {{ cartCount() }} }</a>
     @if (auth.user(); as u) {
       @if (u.role === 'delivery_partner') { <a routerLink="/partner">Deliveries</a> }
       @if (u.role === 'admin') { <a routerLink="/dashboard">Dashboard</a> <a routerLink="/ops">Ops</a> <a routerLink="/admin">Admin</a> }
@@ -12,7 +11,7 @@
         @if (u.kitchen_id) { <a [routerLink]="['/kitchen', u.kitchen_id]">My kitchen</a> }
       }
       <span class="who">{{ u.email }} <em>({{ u.role }})</em></span>
-      <a (click)="auth.logout()">Sign out</a>
+      <a (click)="signOut()">Sign out</a>
     } @else {
       <a routerLink="/login">Sign in</a>
     }

@@ -48,6 +48,8 @@ def my_deliveries():
     partner = db.session.scalar(select(DeliveryPartner).where(DeliveryPartner.user_id == user.id))
     if partner is None:
         return jsonify({"error": {"code": "NO_PARTNER_PROFILE", "message": "No partner profile"}}), 404
+    if user.role == "delivery_partner" and not partner.is_active:
+        return jsonify({"error": {"code": "ACCOUNT_DISABLED", "message": "Partner account is inactive"}}), 403
     deliveries = delivery_service.list_partner_deliveries(
         partner.id, active_only=request.args.get("active", "true") != "false")
     return jsonify({"deliveries": [_delivery_json(d) for d in deliveries]})
@@ -60,6 +62,8 @@ def claim(delivery_id):
     partner = db.session.scalar(select(DeliveryPartner).where(DeliveryPartner.user_id == user.id))
     if partner is None:
         return jsonify({"error": {"code": "NO_PARTNER_PROFILE", "message": "No partner profile"}}), 404
+    if not partner.is_active:
+        return jsonify({"error": {"code": "ACCOUNT_DISABLED", "message": "Partner account is inactive"}}), 403
     try:
         d = delivery_service.claim_delivery(delivery_id, partner)
     except DeliveryError as e:
@@ -78,6 +82,8 @@ def partner_transition(delivery_id):
     # admin may act on any delivery; partners only their own
     if user.role == "delivery_partner" and partner is None:
         return jsonify({"error": {"code": "NO_PARTNER_PROFILE", "message": "No partner profile"}}), 404
+    if user.role == "delivery_partner" and (partner is None or not partner.is_active):
+        return jsonify({"error": {"code": "ACCOUNT_DISABLED", "message": "Partner account is inactive"}}), 403
     try:
         d = delivery_service.transition_delivery(
             delivery_id, to_status,
@@ -94,7 +100,17 @@ def partner_transition(delivery_id):
 @bp.get("/unassigned")
 @rbac.require_role("kitchen_operator", "delivery_partner", "admin")
 def unassigned():
-    return jsonify({"deliveries": [_delivery_json(d) for d in delivery_service.list_unassigned()]})
+    user = rbac.current_user()
+    if user.role == "kitchen_operator" and user.kitchen_id is None:
+        return jsonify({"deliveries": []})
+    deliveries = delivery_service.list_unassigned()
+    if user.role == "kitchen_operator":
+        deliveries = [d for d in deliveries if d.order and d.order.kitchen_id == user.kitchen_id]
+    elif user.role == "delivery_partner":
+        partner = db.session.scalar(select(DeliveryPartner).where(DeliveryPartner.user_id == user.id))
+        if partner is None or not partner.is_active:
+            return jsonify({"deliveries": []})
+    return jsonify({"deliveries": [_delivery_json(d) for d in deliveries]})
 
 
 @bp.post("/deliveries/<int:delivery_id>/assign")
@@ -105,9 +121,22 @@ def assign(delivery_id):
     if not partner_id:
         return jsonify({"error": {"code": "VALIDATION", "message": "partner_id required"}}), 400
     user = rbac.current_user()
+    if user.role == "kitchen_operator":
+        if user.kitchen_id is None:
+            return jsonify({"error": {"code": "FORBIDDEN", "message": "Kitchen assignment required"}}), 403
+        delivery = db.session.get(Delivery, delivery_id)
+        if delivery is None:
+            return jsonify({"error": {"code": "NOT_FOUND", "message": "Delivery not found"}}), 404
+        order = db.session.get(Order, delivery.order_id)
+        if order is None or not rbac.user_manages_kitchen(user, order.kitchen_id):
+            return jsonify({"error": {"code": "FORBIDDEN", "message": "Not assigned to this kitchen"}}), 403
+    try:
+        partner_id = int(partner_id)
+    except (TypeError, ValueError):
+        return jsonify({"error": {"code": "VALIDATION", "message": "partner_id must be an integer"}}), 400
     try:
         d = delivery_service.assign_delivery(
-            delivery_id, int(partner_id), actor=f"{user.role}:{user.email}")
+            delivery_id, partner_id, actor=f"{user.role}:{user.email}")
     except DeliveryError as e:
         return _err(e)
     rbac.audit(user.email, "delivery.assign", "delivery", delivery_id, {"partner_id": partner_id})

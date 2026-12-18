@@ -38,6 +38,7 @@ export interface MenuItem {
   price: string;
   image_url: string | null;
   prep_time_minutes: number;
+  is_available?: boolean;
   option_groups: OptionGroup[];
 }
 
@@ -110,6 +111,8 @@ export interface Order {
 export interface Quote {
   subtotal: string;
   delivery_fee: string;
+  discount_amount?: string;
+  promo_code?: string | null;
   tax_amount: string;
   total: string;
   currency: string;

@@ -21,7 +21,7 @@ export class ApiService {
   customerRef(): string {
     let ref = localStorage.getItem('ck-customer-ref');
     if (!ref) {
-      ref = crypto.randomUUID();
+      ref = globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
       localStorage.setItem('ck-customer-ref', ref);
     }
     return ref;
@@ -35,19 +35,31 @@ export class ApiService {
     return this.http.get<Kitchen>(`${API}/kitchens/${id}`);
   }
 
-  quote(kitchenId: number, items: unknown[]): Observable<Quote> {
-    return this.http.post<Quote>(`${API}/orders/quote`, { kitchen_id: kitchenId, items });
+  quote(kitchenId: number, items: unknown[], promoCode?: string): Observable<Quote> {
+    return this.http.post<Quote>(`${API}/orders/quote`, {
+      kitchen_id: kitchenId, items, promo_code: promoCode || undefined,
+    });
   }
 
   checkout(body: {
     kitchen_id: number;
-    items: unknown[];
+    items?: unknown[];
     delivery_address: Record<string, string>;
     delivery_notes?: string;
   }, idempotencyKey?: string): Observable<Order> {
     let headers = this.headers();
     if (idempotencyKey) headers = headers.set('Idempotency-Key', idempotencyKey);
     return this.http.post<Order>(`${API}/orders`, body, { headers });
+  }
+
+  getCart(): Observable<{ kitchen_id: number | null; items: any[] }> {
+    return this.http.get<{ kitchen_id: number | null; items: any[] }>(`${API}/orders/cart`, { headers: this.headers() });
+  }
+
+  saveCart(cart: { kitchen_id: number | null; items: unknown[] }, token = this.auth.token): Observable<{ kitchen_id: number | null; items: any[] }> {
+    let headers = this.headers();
+    headers = token ? headers.set('Authorization', `Bearer ${token}`) : headers.delete('Authorization');
+    return this.http.put<{ kitchen_id: number | null; items: any[] }>(`${API}/orders/cart`, cart, { headers });
   }
 
   getOrder(id: number): Observable<Order> {
