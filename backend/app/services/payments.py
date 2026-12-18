@@ -8,6 +8,19 @@ class PaymentError(Exception):
     pass
 
 
+SUPPORTED_TWO_DECIMAL_CURRENCIES = {"USD", "EUR", "GBP", "CAD", "AUD", "NZD", "CHF", "SGD"}
+
+
+def amount_to_minor_units(amount: Decimal, currency: str) -> int:
+    """Convert supported two-decimal currencies without silently rounding."""
+    if currency.upper() not in SUPPORTED_TWO_DECIMAL_CURRENCIES:
+        raise PaymentError(f"Stripe currency {currency} is not configured for two-decimal amounts")
+    minor = Decimal(amount) * 100
+    if minor != minor.to_integral_value() or minor < 1:
+        raise PaymentError("Payment amount must be at least one minor currency unit")
+    return int(minor)
+
+
 def _stripe_client():
     import stripe
     key = current_app.config.get("STRIPE_SECRET_KEY")
@@ -30,11 +43,7 @@ def create_checkout_session(order, idempotency_key: str):
     cancel_url = current_app.config.get("STRIPE_CANCEL_URL")
     if not success_url or not cancel_url:
         raise PaymentError("Stripe success and cancel URLs must be configured")
-    cents = int((Decimal(order.total) * 100).quantize(Decimal("1")))
-    if cents < 1:
-        raise PaymentError("Order total must be at least one minor currency unit")
-    if order.currency.upper() not in {"USD", "EUR", "GBP", "CAD", "AUD", "NZD", "CHF", "SGD"}:
-        raise PaymentError(f"Stripe Checkout currency {order.currency} is not configured for two-decimal amounts")
+    cents = amount_to_minor_units(Decimal(order.total), order.currency)
     ttl_minutes = int(current_app.config.get("STRIPE_CHECKOUT_TTL_MINUTES", 60))
     if ttl_minutes < 30 or ttl_minutes > 1440:
         raise PaymentError("Stripe Checkout expiry must be between 30 minutes and 24 hours")

@@ -30,8 +30,12 @@ def app():
 
 
 @pytest.fixture(autouse=True)
-def _clear_rate_limits(app):
+def _clear_rate_limits(request):
     """Login rate-limit keys live in Redis and persist across tests."""
+    if request.node.get_closest_marker("unit"):
+        yield
+        return
+    app = request.getfixturevalue("app")
     from app.extensions import get_redis
     try:
         r = get_redis()
