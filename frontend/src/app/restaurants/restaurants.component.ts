@@ -124,7 +124,7 @@ export class RestaurantsComponent implements OnInit {
     [...new Set(this.all().map(k => k.brand?.name).filter((b): b is string => !!b))].sort()
   );
 
-  filtered = computed(() => {
+  filtered() {
     const q = this.query.trim().toLowerCase();
     let list = this.all().filter(k => {
       if (this.openOnly && !k.is_open) return false;
@@ -138,7 +138,7 @@ export class RestaurantsComponent implements OnInit {
       return a.name.localeCompare(b.name);
     });
     return list;
-  });
+  }
 
   ngOnInit() {
     this.api.listKitchens().subscribe({
