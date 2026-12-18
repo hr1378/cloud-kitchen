@@ -108,6 +108,11 @@ export interface Order {
   payment?: { status: string; provider: string; amount: string };
 }
 
+export interface CheckoutResult {
+  order: Order;
+  checkout_url: string;
+}
+
 export interface Quote {
   subtotal: string;
   delivery_fee: string;

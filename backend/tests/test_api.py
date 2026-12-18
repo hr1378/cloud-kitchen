@@ -2,8 +2,9 @@
 
 import base64
 import io
+import uuid
 
-from conftest import login, make_user, order_body
+from conftest import login, make_user, order_body, save_cart
 from app.extensions import db
 
 # 1x1 red PNG
@@ -33,9 +34,24 @@ def test_login_rate_limit(client):
     assert 429 in codes
 
 
+def test_registration_rate_limit(client):
+    suffix = uuid.uuid4().hex
+    results = [
+        client.post("/api/v1/auth/register", json={
+            "email": f"signup-{suffix}-{n}@example.com", "password": "password123",
+        }).status_code
+        for n in range(11)
+    ]
+    assert results.count(201) == 10
+    assert results[-1] == 429
+
+
 def test_checkout_idempotency(client, kitchen):
+    make_user(client.application, "idem@example.com")
+    auth = login(client, "idem@example.com")
+    save_cart(client, auth, kitchen)
     body = order_body(kitchen)
-    h = {"Idempotency-Key": "api-idem-1"}
+    h = {**auth, "Idempotency-Key": "api-idem-1"}
     r1 = client.post("/api/v1/orders", json=body, headers=h)
     assert r1.status_code == 201
     oid = r1.get_json()["id"]
@@ -45,8 +61,9 @@ def test_checkout_idempotency(client, kitchen):
     assert r2.status_code == 201
     assert r2.get_json()["id"] == oid
     # different key -> new order
+    save_cart(client, auth, kitchen)
     r3 = client.post("/api/v1/orders", json=order_body(kitchen),
-                     headers={"Idempotency-Key": "api-idem-2"})
+                     headers={**auth, "Idempotency-Key": "api-idem-2"})
     assert r3.get_json()["id"] != oid
 
 
@@ -59,6 +76,7 @@ def test_object_level_authz(client, kitchen, app):
 
     body = order_body(kitchen)
     body["customer_ref"] = f"user:{ua}"
+    save_cart(client, ha, kitchen)
     oid = client.post("/api/v1/orders", json=body, headers=ha).get_json()["id"]
 
     assert client.get(f"/api/v1/orders/{oid}", headers=ha).status_code == 200

@@ -16,9 +16,9 @@ Pub/Sub).
 | Events   | Transactional outbox → Redis pub/sub locally; `EVENT_BUS=gcp` → Cloud Pub/Sub |
 | Realtime | Server-Sent Events (`/api/v1/stream/...`) |
 | Workers  | `app/workers/`: outbox relay, consumers, scheduler |
-| Tests    | pytest — 23 tests (orders, API/RBAC, messaging, concurrency) |
+| Tests    | pytest — 28 tests (orders, API/RBAC, carts, messaging, concurrency) |
 
-## Quick start
+## Quick start (development)
 
 ```bash
 # 1. Infrastructure (Postgres on :5433, Redis on :6379)
@@ -44,18 +44,17 @@ cd ../frontend && npm install && npx ng serve --host 0.0.0.0   # http://localhos
 # `ng serve` proxies /api and /static to Flask on :8000 (proxy.conf.json).
 ```
 
-### Reverse proxy + load balancer
+### Development reverse proxy + load balancer
 
-`infra/nginx` (nginx) is the single entrypoint at **http://localhost:8080**:
+`infra/nginx` (nginx) is an optional development entrypoint at **http://localhost:8080**:
 
 - `/api/*`, `/static/*` → two gunicorn API replicas (`api-a`, `api-b`),
   round-robin; `X-Upstream` response header shows which replica served
 - SSE streams (`/api/v1/stream/*`) get `proxy_buffering off` + long timeouts
 - everything else → the Angular dev server on the host (`:4200`)
 
-The frontend's API base lives in `frontend/src/app/core/config.ts`
-(`API_ORIGIN`) — point it at `:8080` to go through the proxy or `:8000`
-to hit the dev server directly. The containerized replicas run gunicorn;
+When using `ng serve`, `/api` is proxied to Flask on port 8000. The frontend
+uses the current origin outside port 4200. The containerized replicas run Gunicorn;
 the host `python run.py` dev server on `:8000` still works independently.
 Prometheus scrapes both replicas (`cloudkitchen-api-a/b` jobs) plus the
 host dev server.
@@ -110,7 +109,8 @@ UI areas: `/` browse · `/restaurants` directory · `/search` · `/cart` · `/or
 | GET | `/api/v1/kitchens` `/kitchens/:id` | Catalog |
 | GET | `/api/v1/menus/kitchens/:id` | Menu tree |
 | POST | `/api/v1/orders/quote` | Price a cart |
-| POST | `/api/v1/orders` | Checkout — `Idempotency-Key` header supported |
+| GET/PUT | `/api/v1/orders/cart` | Signed-in customer's Redis cart |
+| POST | `/api/v1/orders` | Signed-in checkout from saved cart — `Idempotency-Key` supported |
 | GET | `/api/v1/orders` `/:id` | History / detail (owner or staff; IDOR→404) |
 | POST | `/api/v1/orders/:id/cancel` | Cancel → refund + restock |
 | POST | `/api/v1/orders/:id/transition` | State machine (staff roles) |
@@ -163,11 +163,12 @@ kitchen_order_stats (CQRS read model) · notifications · delivery backstop
 - `docs/runbooks.md` — DLQ replay, stuck orders, Redis/broker outage, rebuilds
 - `docs/threat-model.md` — controls + pre-production gaps
 - `docs/deployment-gcp.md` — Cloud Run/SQL/Memorystore/Pub/Sub deploy guide
+- `docs/deployment-selfhosted.md` — production Docker Compose + Supabase deployment
 
 ## Tests
 
 ```bash
-cd backend && .venv/bin/python -m pytest tests/ -q   # 23 tests
+cd backend && .venv/bin/python -m pytest tests/ -q   # 28 tests
 ```
 Covers: pricing/options, state machine, optimistic locking, stock limits,
 cancel refund+restock, promos, delivery claim race (threads), auth/RBAC/IDOR,
@@ -175,10 +176,9 @@ idempotent checkout, login rate limit, search/geo, outbox/inbox/DLQ/backfill.
 
 ## Not yet implemented (honest gaps)
 
-- Real payments (Stripe) — `services/payments.py` is a 2-function swap point;
-  webhooks + signature verification required
+- Real payments use Stripe-hosted Checkout in production. Configure the API
+  key and webhook signing secret in the deployment environment.
 - Real notification delivery (SES/FCM/Twilio) — records + retry loop exist
-- Per-kitchen operator scoping (operators currently see all kitchens' queues)
 - Read replicas, `order_events` partitioning, PostGIS (haversine used instead)
 - OpenTelemetry tracing, Prometheus exporter (RED metrics endpoint exists)
 - Terraform/CDK for GCP; chaos testing; k6 load baselines

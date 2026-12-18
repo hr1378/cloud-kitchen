@@ -25,6 +25,7 @@ export class CartService {
   readonly syncPending = signal(false);
   private syncChanges = new Subject<CartSaveRequest>();
   private syncSub: Subscription;
+  private hydrationVersion = 0;
 
   constructor(private api: ApiService, private auth: AuthService) {
     this.syncSub = this.syncChanges.pipe(
@@ -58,6 +59,8 @@ export class CartService {
       this.kitchenId.set(null);
       this.syncError.set(null);
       this.syncPending.set(false);
+      this.loading.set(false);
+      this.hydrationVersion++;
       if (user?.role === 'customer') {
         this._lines.set(this.legacyLoad(user.id));
         this.kitchenId.set(this.localKitchen(user.id));
@@ -129,17 +132,23 @@ export class CartService {
   }
 
   hydrate() {
-    if (!this.auth.isLoggedIn() || this.auth.user()?.role !== 'customer') return;
+    const user = this.auth.user();
+    const token = this.auth.token;
+    if (!user || user.role !== 'customer') return;
     if (this.loading()) return;
+    const userId = user.id;
+    const version = ++this.hydrationVersion;
     this.syncError.set(null);
     this.loading.set(true);
-    this.api.getCart().subscribe({
+    this.api.getCart(token).subscribe({
       next: cart => {
+        if (version !== this.hydrationVersion || this.auth.user()?.id !== userId) return;
         this.syncError.set(null);
         const serverItems = cart.items as CartLine[];
         if (serverItems.length) {
           this._lines.set(serverItems);
           this.kitchenId.set(cart.kitchen_id);
+          this.writeLocal(userId, serverItems, cart.kitchen_id);
         } else {
           const userId = this.auth.user()?.id;
           const legacy = userId ? this.legacyLoad(userId) : [];
@@ -155,6 +164,7 @@ export class CartService {
         this.loading.set(false);
       },
       error: error => {
+        if (version !== this.hydrationVersion || this.auth.user()?.id !== userId) return;
         this.loading.set(false);
         this.syncError.set(this.cartErrorMessage(error));
       },

@@ -11,7 +11,7 @@ servers:
   - url: http://localhost:8000/api/v1
     description: local dev
 
-tags: [auth, catalog, orders, realtime, search, delivery, admin]
+tags: [auth, catalog, orders, payments, realtime, search, delivery, admin]
 
 paths:
   /auth/register:
@@ -30,6 +30,7 @@ paths:
                 password: {type: string, minLength: 8}
       responses:
         '201': {description: '{token, user}'}
+        '429': {$ref: '#/components/responses/RateLimited'}
         '409': {$ref: '#/components/responses/Conflict'}
 
   /auth/login:
@@ -83,6 +84,42 @@ paths:
       parameters: [{name: id, in: path, required: true, schema: {type: integer}}]
       responses: {'200': {description: Menu}}
 
+  /orders/cart:
+    get:
+      tags: [orders]
+      summary: Load the signed-in customer's Redis cart
+      security: [{bearer: []}]
+      responses:
+        '200': {description: '{kitchen_id, items}' }
+        '401': {$ref: '#/components/responses/Unauthorized'}
+    put:
+      tags: [orders]
+      summary: Validate and save the signed-in customer's Redis cart
+      security: [{bearer: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                kitchen_id: {type: integer, nullable: true}
+                items:
+                  type: array
+                  maxItems: 100
+                  items:
+                    type: object
+                    required: [menu_item_id, quantity]
+                    properties:
+                      menu_item_id: {type: integer}
+                      quantity: {type: integer, minimum: 1, maximum: 50}
+                      options: {type: array, items: {type: object}}
+      responses:
+        '200': {description: Saved cart}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '409': {description: Menu item is unavailable or belongs to another kitchen}
+
   /orders/quote:
     post:
       tags: [orders]
@@ -99,7 +136,8 @@ paths:
   /orders:
     post:
       tags: [orders]
-      summary: Checkout (idempotent via Idempotency-Key header)
+      summary: Checkout from the signed-in customer's Redis cart (idempotent via Idempotency-Key)
+      security: [{bearer: []}]
       parameters:
         - name: Idempotency-Key
           in: header
@@ -118,9 +156,28 @@ paths:
                     promo_code: {type: string}
                     delivery_notes: {type: string}
       responses:
-        '201': {description: Order + payment}
+        '201': {description: 'Development mock returns Order; Stripe returns {order, checkout_url}'}
+        '503': {description: Payment provider unavailable or kitchen at capacity}
         '409': {description: 'REQUEST_IN_FLIGHT or VERSION_CONFLICT'}
         '422': {$ref: '#/components/responses/Unprocessable'}
+  /payments/stripe/webhook:
+    post:
+      tags: [payments]
+      summary: Stripe Checkout webhook (signature verified)
+      description: Stripe calls this endpoint; do not use bearer auth. Verify the Stripe-Signature header using STRIPE_WEBHOOK_SECRET.
+      parameters:
+        - name: Stripe-Signature
+          in: header
+          required: true
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {type: object}}
+      responses:
+        '200': {description: Event processed or duplicate ignored}
+        '400': {description: Invalid signature or malformed event}
+        '500': {description: Retryable event processing failure}
     get:
       tags: [orders]
       summary: List own orders (customer_ref or Bearer auth)

@@ -24,6 +24,10 @@ interface SseMessage {
     @if (order(); as o) {
       <div class="status-banner" [class]="'status-' + o.status.toLowerCase()">
         <strong>{{ label(o.status) }}</strong>
+        @if (o.payment?.provider === 'stripe' && o.payment.status === 'PENDING') {
+          <span>Complete payment in Stripe Checkout. We’ll confirm your order as soon as payment is verified.</span>
+        }
+        @if (o.payment?.status === 'FAILED') { <span>Payment was not completed. Return to your cart to try again.</span> }
         @if (o.estimated_ready_at && !isTerminal(o.status)) {
           <span>Estimated ready: {{ o.estimated_ready_at | date:'shortTime' }}</span>
         }

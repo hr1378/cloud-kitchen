@@ -112,8 +112,8 @@ def register_middleware(app: Flask):
         return {"checks": checks}, 200 if ok else 503
 
 
-def rate_limit_login(fn):
-    """Fixed-window rate limit on /auth/login via Redis (10 req / 5 min / IP)."""
+def rate_limit_auth(fn, action="login"):
+    """Fixed-window rate limit on auth endpoints via Redis (10 req / 5 min / IP)."""
     import functools
 
     @functools.wraps(fn)
@@ -121,13 +121,14 @@ def rate_limit_login(fn):
         try:
             r = get_redis()
             ip = request.remote_addr or "unknown"
-            k = f"rl:login:{ip}"
+            k = f"rl:{action}:{ip}"
             count = r.incr(k)
             if count == 1:
                 r.expire(k, LOGIN_RATE_WINDOW)
             if count > LOGIN_RATE_LIMIT:
                 return jsonify({"error": {"code": "RATE_LIMITED", "message": "Too many attempts; try again later"}}), 429
         except Exception:
-            pass  # fail open — Redis down shouldn't block logins
+            log.exception("authentication rate limiter unavailable")
+            return jsonify({"error": {"code": "AUTH_UNAVAILABLE", "message": "Authentication is temporarily unavailable"}}), 503
         return fn(*a, **kw)
     return wrapper

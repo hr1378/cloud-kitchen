@@ -211,7 +211,19 @@ def price_cart(kitchen: Kitchen, lines: list[dict], promo_code: str | None = Non
 
 def create_order(kitchen_id: int, customer_ref: str, lines: list[dict],
                  delivery_address: dict, delivery_notes: str | None = None,
-                 promo_code: str | None = None) -> Order:
+                 promo_code: str | None = None, idempotency_record=None) -> Order:
+    if not current_app.config.get("PAYMENTS_MOCK", True) and (
+        not current_app.config.get("STRIPE_SECRET_KEY")
+        or not current_app.config.get("STRIPE_WEBHOOK_SECRET")
+        or not current_app.config.get("STRIPE_SUCCESS_URL")
+        or not current_app.config.get("STRIPE_CANCEL_URL")
+    ):
+        raise OrderError(
+            "PAYMENT_UNAVAILABLE",
+            "Stripe payments are not configured; please try again later",
+            503,
+        )
+
     kitchen = db.session.get(Kitchen, kitchen_id)
     if kitchen is None:
         raise OrderError("KITCHEN_NOT_FOUND", "Kitchen not found", 404)
@@ -290,7 +302,8 @@ def create_order(kitchen_id: int, customer_ref: str, lines: list[dict],
             db.session.rollback()
             raise OrderError("PROMO_EXHAUSTED", "Promotion usage limit reached", 422)
 
-    # Mock payment capture
+    # Mock payments capture synchronously; Stripe orders remain pending until
+    # a signed webhook confirms successful payment.
     try:
         if current_app.config.get("PAYMENTS_MOCK", True):
             ref = payments.charge(order.total, order.currency, order.order_number)
@@ -307,11 +320,14 @@ def create_order(kitchen_id: int, customer_ref: str, lines: list[dict],
         raise OrderError("PAYMENT_FAILED", "Payment failed", 402)
 
     _record_event(order, None, "PENDING", "system", "order created")
-    events.emit(
-        "order.created", "order", order.id, ordering_key=str(order.id),
-        order_id=order.id, order_number=order.order_number,
-        kitchen_id=kitchen.id, status=order.status, total=str(order.total),
-    )
+    if current_app.config.get("PAYMENTS_MOCK", True):
+        events.emit(
+            "order.created", "order", order.id, ordering_key=str(order.id),
+            order_id=order.id, order_number=order.order_number,
+            kitchen_id=kitchen.id, status=order.status, total=str(order.total),
+        )
+    if idempotency_record is not None:
+        idempotency_record.response_body = {"pending_payment_order_id": order.id}
     db.session.commit()
 
     return order
@@ -370,6 +386,21 @@ def transition_order(order_id: int, to_status: str, actor: str,
     if to_status == "CANCELLED":
         order.cancelled_reason = note
         _handle_cancellation(order)
+    elif to_status == "FAILED" and order.payment and order.payment.status == "PENDING":
+        order.payment.status = "FAILED"
+        order.payment.failure_reason = note or "Payment session expired"
+        for item in order.items:
+            db.session.execute(
+                update(MenuItem)
+                .where(MenuItem.id == item.menu_item_id, MenuItem.sold_today > 0)
+                .values(sold_today=func.greatest(MenuItem.sold_today - item.quantity, 0))
+            )
+        if order.payment.provider == "stripe" and order.payment.checkout_session_id:
+            try:
+                from .payments import expire_checkout_session
+                expire_checkout_session(order.payment.checkout_session_id)
+            except payments.PaymentError:
+                log.exception("could not expire Stripe Checkout for order %s", order.order_number)
 
     if to_status == "READY" and from_status != "READY":
         # Same-transaction side effect: order READY => delivery enters dispatch.
@@ -413,6 +444,11 @@ def _cancel_open_deliveries(order: Order):
 def _handle_cancellation(order: Order):
     """Refund captured payment, cancel any open delivery, restock items."""
     _cancel_open_deliveries(order)
+    if order.payment and order.payment.status == "PENDING" and order.payment.provider == "stripe" and order.payment.checkout_session_id:
+        try:
+            payments.expire_checkout_session(order.payment.checkout_session_id)
+        except payments.PaymentError:
+            log.exception("could not expire Stripe Checkout for order %s", order.order_number)
     if order.payment and order.payment.status == "CAPTURED" and order.payment.provider_ref:
         try:
             refund_ref = payments.refund(order.payment.provider_ref, order.payment.amount)
@@ -420,6 +456,9 @@ def _handle_cancellation(order: Order):
             order.payment.provider_ref = refund_ref
         except Exception:
             log.exception("refund failed for order %s", order.order_number)
+    elif order.payment and order.payment.status == "PENDING":
+        order.payment.status = "FAILED"
+        order.payment.failure_reason = order.cancelled_reason or "Order cancelled before payment"
 
     # Restock: decrement sold_today for each item (guarded at 0)
     for item in order.items:

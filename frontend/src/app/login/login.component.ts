@@ -3,24 +3,9 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink, ActivatedRoute } from '@angular/router';
 import { AuthService, AuthUser } from '../core/auth.service';
+import { environment } from '../../environments/environment';
 
 type Portal = 'customer' | 'employee' | 'partner';
-
-const DEMO_ACCOUNTS: Record<Portal, { label: string; email: string; password: string }[]> = {
-  customer: [
-    { label: 'Customer', email: 'customer@cloudkitchen.dev', password: 'customer12345' },
-    { label: 'Ana (history)', email: 'ana@cloudkitchen.dev', password: 'ana12345' },
-  ],
-  employee: [
-    { label: 'Kitchen owner', email: 'kitchen@cloudkitchen.dev', password: 'kitchen12345' },
-    { label: 'Chef — Tokyo', email: 'chef.tokyo@cloudkitchen.dev', password: 'chef12345' },
-    { label: 'Staff — Nonna\'s', email: 'staff.nonnas@cloudkitchen.dev', password: 'nonnas12345' },
-    { label: 'Admin', email: 'admin@cloudkitchen.dev', password: 'admin12345' },
-  ],
-  partner: [
-    { label: 'Delivery partner', email: 'partner@cloudkitchen.dev', password: 'partner12345' },
-  ],
-};
 
 const PORTAL_LABELS: Record<Portal, string> = {
   customer: 'Customer',
@@ -66,7 +51,7 @@ const PORTAL_LABELS: Record<Portal, string> = {
           @if (error()) { <p class="error">{{ error() }}</p> }
         </div>
 
-        <div class="demo">
+        @if (showDemoAccounts) { <div class="demo">
           <h3>Demo accounts</h3>
           <div class="demo-grid">
             @for (d of demoAccounts[portal()]; track d.email) {
@@ -75,7 +60,7 @@ const PORTAL_LABELS: Record<Portal, string> = {
               </button>
             }
           </div>
-        </div>
+        </div> }
 
         <p class="switch">
           @if (portal() === 'customer') {
@@ -113,6 +98,7 @@ const PORTAL_LABELS: Record<Portal, string> = {
   `],
 })
 export class LoginComponent {
+  readonly showDemoAccounts = environment.showDemoAccounts;
   private auth = inject(AuthService);
   private router = inject(Router);
   private route = inject(ActivatedRoute);
@@ -121,7 +107,7 @@ export class LoginComponent {
   mode = signal<'login' | 'register'>('login');
   readonly portals: Portal[] = ['customer', 'employee', 'partner'];
   readonly portalLabels = PORTAL_LABELS;
-  readonly demoAccounts = DEMO_ACCOUNTS;
+  readonly demoAccounts = environment.demoAccounts;
 
   email = '';
   password = '';

@@ -57,8 +57,9 @@ EVENT_BUS=gcp
 PUBSUB_PROJECT=$PROJECT
 PUBSUB_TOPIC=order-events
 CORS_ORIGINS=https://app.example.com
-PAYMENTS_MOCK=false          # with real PSP
+PAYMENTS_MOCK=false          # checkout stays unavailable until a PSP is integrated
 FORCE_HTTPS=true
+TRUSTED_PROXY_COUNT=1        # set to the exact trusted proxy chain
 ```
 
 ## Ops checklist

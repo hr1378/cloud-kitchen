@@ -15,7 +15,7 @@ capability (queue control), delivery assignments, promo codes.
 
 | Threat | Control |
 |---|---|
-| Credential stuffing / brute force | bcrypt-class hashing (pbkdf2), 30-day opaque tokens (SHA-256 at rest), login rate limit 10/5min/IP (Redis), token revocation |
+| Credential stuffing / brute force | salted PBKDF2 password hashes, 30-day opaque tokens (SHA-256 at rest), login rate limit 10/5min/IP (Redis, fail-closed), token revocation |
 | IDOR (read/cancel others' orders) | `order_belongs_to_customer` object authz; 404 not 403 to avoid enumeration |
 | Privilege escalation | Role column + `require_role` on admin/delivery/transition endpoints; role changes admin-only + audited |
 | Duplicate checkout / double charge | `Idempotency-Key` header → stored response replay; in-flight → 409 |
@@ -30,19 +30,23 @@ capability (queue control), delivery assignments, promo codes.
 
 ## Known gaps (pre-production checklist)
 
-- **No TLS termination** — deploy behind LB/Cloud Armor with HTTPS; HSTS
-  header already conditional on `FORCE_HTTPS`.
-- **Secrets in env vars** — move to GCP Secret Manager; add KMS for token
-  signing keys when JWT/OIDC is introduced.
-- **Payment webhooks** — when Stripe lands: verify signatures, replay
-  protection via event-id dedup (inbox pattern already exists), idempotent
-  capture/refund.
+- **TLS operations** — self-host Compose terminates TLS when valid certs are
+  mounted; operators still own certificate issuance, renewal, and secure key
+  storage. GCP deployments must terminate HTTPS at the trusted load balancer.
+- **Secrets in env vars** — self-host environment file must be permission
+  restricted; use a secret manager where available and rotate credentials.
+- **Payments** — Stripe keys stay server-side. Fulfillment depends on verified
+  webhook signatures, amount/currency checks, replay protection, and idempotent
+  capture/refund handling.
 - **No CSRF tokens** — acceptable for bearer-token SPA (no cookies); do NOT
   switch to cookie auth without CSRF protection.
 - **SSE `?token=` query param** — tokens in URLs can leak via logs; prefer
   short-lived stream tickets if this becomes a concern.
 - **Bot protection** — Cloud Armor / reCAPTCHA on auth + checkout endpoints.
-- **Dependency scanning** — add `pip-audit` + `npm audit` to CI.
+- **Dependency scanning** — CI runs `pip-audit` and `npm audit`; local audit
+  results still need network access to the package advisory service.
+- **Account recovery** — email verification, password reset, and support-led
+  account recovery are not implemented.
 
 ## Data protection
 

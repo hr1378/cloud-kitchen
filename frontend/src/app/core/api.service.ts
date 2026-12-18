@@ -3,17 +3,17 @@ import { HttpClient, HttpHeaders, HttpParams } from '@angular/common/http';
 import { Observable } from 'rxjs';
 import { AuthService } from './auth.service';
 import { API, API_ORIGIN } from './config';
-import { Kitchen, MenuItem, Order, Quote } from './models';
+import { CheckoutResult, Kitchen, MenuItem, Order, Quote } from './models';
 
 
 @Injectable({ providedIn: 'root' })
 export class ApiService {
   constructor(private http: HttpClient, private auth: AuthService) {}
 
-  private headers(): HttpHeaders {
+  private headers(token = this.auth.token): HttpHeaders {
     let h = new HttpHeaders();
-    if (this.auth.token) {
-      h = h.set('Authorization', `Bearer ${this.auth.token}`);
+    if (token) {
+      h = h.set('Authorization', `Bearer ${token}`);
     }
     return h.set('X-Customer-Ref', this.customerRef());
   }
@@ -46,18 +46,18 @@ export class ApiService {
     items?: unknown[];
     delivery_address: Record<string, string>;
     delivery_notes?: string;
-  }, idempotencyKey?: string): Observable<Order> {
+  }, idempotencyKey?: string): Observable<Order | CheckoutResult> {
     let headers = this.headers();
     if (idempotencyKey) headers = headers.set('Idempotency-Key', idempotencyKey);
-    return this.http.post<Order>(`${API}/orders`, body, { headers });
+    return this.http.post<Order | CheckoutResult>(`${API}/orders`, body, { headers });
   }
 
-  getCart(): Observable<{ kitchen_id: number | null; items: any[] }> {
-    return this.http.get<{ kitchen_id: number | null; items: any[] }>(`${API}/orders/cart`, { headers: this.headers() });
+  getCart(token = this.auth.token): Observable<{ kitchen_id: number | null; items: any[] }> {
+    return this.http.get<{ kitchen_id: number | null; items: any[] }>(`${API}/orders/cart`, { headers: this.headers(token) });
   }
 
   saveCart(cart: { kitchen_id: number | null; items: unknown[] }, token = this.auth.token): Observable<{ kitchen_id: number | null; items: any[] }> {
-    let headers = this.headers();
+    let headers = this.headers(token);
     headers = token ? headers.set('Authorization', `Bearer ${token}`) : headers.delete('Authorization');
     return this.http.put<{ kitchen_id: number | null; items: any[] }>(`${API}/orders/cart`, cart, { headers });
   }

@@ -22,7 +22,7 @@ from ..services.locks import redis_lock
 log = logging.getLogger("scheduler")
 
 TICK_SECONDS = 30
-PENDING_ORDER_TTL_MINUTES = 15      # unpaid/stale PENDING orders auto-fail
+PENDING_ORDER_TTL_MINUTES = 75      # 15 minutes grace after a default 60-minute Checkout Session
 NOTIFICATION_MAX_ATTEMPTS = 5
 STUCK_PREPARING_MINUTES = 60        # alert threshold (logged; ops runbook handles)
 

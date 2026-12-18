@@ -1,7 +1,7 @@
 import { Component, effect, inject, signal, OnInit, OnDestroy } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { Router, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { ApiService } from '../core/api.service';
 import { CartService } from '../core/cart.service';
 import { AuthService } from '../core/auth.service';
@@ -162,6 +162,7 @@ import { Subscription, debounceTime, distinctUntilChanged, Subject, switchMap, c
 export class CheckoutComponent implements OnInit, OnDestroy {
   private api = inject(ApiService);
   private router = inject(Router);
+  private route = inject(ActivatedRoute);
   auth = inject(AuthService);
   cart = inject(CartService);
 
@@ -230,6 +231,19 @@ export class CheckoutComponent implements OnInit, OnDestroy {
   }
 
   ngOnInit() {
+    if (this.route.snapshot.queryParamMap.get('payment') === 'cancelled') {
+      this.error.set('Payment was cancelled. Your cart is still saved; you can try again when ready.');
+      sessionStorage.removeItem(`ck-pending-order:${this.api.customerRef()}`);
+    }
+    if (this.route.snapshot.queryParamMap.get('payment') === 'success') {
+      const pendingId = Number(sessionStorage.getItem(`ck-pending-order:${this.api.customerRef()}`));
+      if (pendingId > 0) {
+        sessionStorage.removeItem(`ck-pending-order:${this.api.customerRef()}`);
+        this.cart.clear();
+        this.router.navigate(['/orders', pendingId]);
+        return;
+      }
+    }
     // Hydration is owned by CartService. A server cart may have a kitchen id
     // even when there is no local copy, so wait for hydration before deciding
     // whether the cart is empty or loading restaurant details.
@@ -346,10 +360,18 @@ export class CheckoutComponent implements OnInit, OnDestroy {
     this.submitting.set(true);
     this.error.set(null);
     this.api.checkout(body, idemKey).subscribe({
-      next: o => {
+      next: result => {
+        if ('checkout_url' in result && result.checkout_url) {
+          const orderId = result.order.id;
+          sessionStorage.removeItem(attemptKey);
+          sessionStorage.setItem(`ck-pending-order:${this.api.customerRef()}`, String(orderId));
+          window.location.assign(result.checkout_url);
+          return;
+        }
+        const order = 'order' in result ? result.order : result;
         sessionStorage.removeItem(attemptKey);
         this.cart.clear();
-        this.router.navigate(['/orders', o.id]);
+        this.router.navigate(['/orders', order.id]);
       },
       error: e => {
         this.error.set(e.error?.error?.message || 'Order failed');

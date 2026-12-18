@@ -11,7 +11,7 @@ from app.models import Delivery, DeliveryPartner, MenuItem, Order, Payment, User
 from app.services import delivery as delivery_service
 from app.services import order_service
 from app.services.order_service import OrderError
-from conftest import order_body
+from conftest import login, make_user, order_body, save_cart
 
 
 def mkline(kitchen, qty=1):
@@ -20,7 +20,10 @@ def mkline(kitchen, qty=1):
 
 
 def test_checkout_pricing_and_options(client, kitchen):
-    r = client.post("/api/v1/orders", json=order_body(kitchen))
+    make_user(client.application, "pricing@example.com")
+    auth = login(client, "pricing@example.com")
+    save_cart(client, auth, kitchen)
+    r = client.post("/api/v1/orders", json=order_body(kitchen), headers=auth)
     assert r.status_code == 201, r.get_json()
     o = r.get_json()
     # 1 x (10.00 + 2.00 option) = 12.00 subtotal, 8% tax, 2.00 fee
@@ -31,11 +34,29 @@ def test_checkout_pricing_and_options(client, kitchen):
 
 
 def test_invalid_transition_rejected(client, kitchen):
-    o = client.post("/api/v1/orders", json=order_body(kitchen)).get_json()
+    make_user(client.application, "transition-customer@example.com")
+    auth = login(client, "transition-customer@example.com")
+    save_cart(client, auth, kitchen)
+    o = client.post("/api/v1/orders", json=order_body(kitchen), headers=auth).get_json()
     r = client.post(f"/api/v1/orders/{o['id']}/transition",
                     json={"to_status": "DELIVERED"})
     # guests can't transition at all now
     assert r.status_code == 403
+
+
+def test_checkout_fails_closed_without_payment_provider(app, kitchen):
+    with app.app_context():
+        app.config["PAYMENTS_MOCK"] = False
+        try:
+            with pytest.raises(OrderError) as e:
+                order_service.create_order(
+                    kitchen["kitchen"], "payment-test",
+                    [mkline(kitchen, 1)], {"line1": "x"},
+                )
+            assert e.value.code == "PAYMENT_UNAVAILABLE"
+            assert e.value.status_code == 503
+        finally:
+            app.config["PAYMENTS_MOCK"] = True
 
 
 def test_state_machine_walk(app, kitchen):

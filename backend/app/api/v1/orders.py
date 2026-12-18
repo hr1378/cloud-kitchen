@@ -2,12 +2,11 @@ import logging
 import hashlib
 import json
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, current_app, jsonify, request
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from ...extensions import db, get_redis
 from ...models import IdempotencyKey, ItemOption, ItemOptionGroup, Kitchen, MenuItem, Order
-from ...models import ItemOption, ItemOptionGroup, Kitchen, MenuItem
 from ...services import auth as auth_service
 from ...services import order_service, rbac
 from ...services.order_service import OrderError
@@ -168,6 +167,35 @@ def checkout():
         if existing and existing.completed_at:
             _clear_server_cart(user.id)
             return existing.response_body, existing.response_status
+        # Stripe session creation may have failed after the order was committed.
+        # Reuse that pending order and Stripe's idempotency key on retry.
+        if existing and existing.response_body and existing.response_body.get("pending_payment_order_id"):
+            pending_id = existing.response_body["pending_payment_order_id"]
+            pending_order = order_service.get_order(int(pending_id))
+            if pending_order and pending_order.payment and pending_order.payment.status == "PENDING":
+                try:
+                    session = order_service.payments.create_checkout_session(
+                        pending_order, f"checkout:{saved_key}"
+                    )
+                    response = {"order": order_json(pending_order, include_payment=True),
+                                "checkout_url": session["url"]}
+                    pending_order.payment.checkout_session_id = session["id"]
+                    existing.response_status = 201
+                    existing.response_body = response
+                    existing.completed_at = pending_order.created_at
+                    db.session.commit()
+                    return response, 201
+                except order_service.payments.PaymentError:
+                    db.session.rollback()
+                    return jsonify({"error": {"code": "PAYMENT_UNAVAILABLE", "message": "Could not start payment. Retry checkout."}}), 503
+                if pending_order:
+                    db.session.rollback()
+                    return jsonify({"error": {"code": "CHECKOUT_EXPIRED", "message": "This checkout expired. Start a new checkout."}}), 409
+            # A completed or terminal order must not be rebuilt from the cart
+            # using the same idempotency key.
+            if pending_order:
+                db.session.rollback()
+                return jsonify({"error": {"code": "CHECKOUT_EXPIRED", "message": "This checkout expired. Start a new checkout."}}), 409
     try:
         raw_cart = get_redis().get(_cart_key(user.id))
         server_cart = json.loads(raw_cart) if raw_cart else None
@@ -178,9 +206,6 @@ def checkout():
         if server_cart and server_cart.get("owner_user_id") != user.id:
             _clear_server_cart(user.id)
         return jsonify({"error": {"code": "EMPTY_CART", "message": "Your cart is empty"}}), 409
-    if not isinstance(server_cart.get("items"), list) or not isinstance(server_cart.get("kitchen_id"), int):
-        _clear_server_cart(user.id)
-        return jsonify({"error": {"code": "INVALID_CART", "message": "Saved cart is invalid; please add your items again"}}), 409
     if not isinstance(server_cart.get("items"), list) or not isinstance(server_cart.get("kitchen_id"), int):
         _clear_server_cart(user.id)
         return jsonify({"error": {"code": "INVALID_CART", "message": "Saved cart is invalid; please add your items again"}}), 409
@@ -202,6 +227,27 @@ def checkout():
             if existing and existing.completed_at:
                 _clear_server_cart(user.id)
                 return existing.response_body, existing.response_status
+            if existing and existing.response_body and existing.response_body.get("pending_payment_order_id"):
+                pending_order = order_service.get_order(int(existing.response_body["pending_payment_order_id"]))
+                if pending_order and pending_order.payment and pending_order.payment.status == "PENDING":
+                    try:
+                        session = order_service.payments.create_checkout_session(
+                            pending_order, f"checkout:{scoped_idem_key}"
+                        )
+                        pending_order.payment.checkout_session_id = session["id"]
+                        response = {"order": order_json(pending_order, include_payment=True),
+                                    "checkout_url": session["url"]}
+                        existing.response_status = 201
+                        existing.response_body = response
+                        existing.completed_at = pending_order.created_at
+                        db.session.commit()
+                        return response, 201
+                    except order_service.payments.PaymentError:
+                        db.session.rollback()
+                        return jsonify({"error": {"code": "PAYMENT_UNAVAILABLE", "message": "Could not start payment. Retry checkout."}}), 503
+                if pending_order:
+                    db.session.rollback()
+                    return jsonify({"error": {"code": "CHECKOUT_EXPIRED", "message": "This checkout expired. Start a new checkout."}}), 409
             return jsonify({"error": {"code": "REQUEST_IN_FLIGHT", "message": "Duplicate request in progress"}}), 409
         # Keep the key claim while the order transaction is being assembled;
         # the winner stores the completed response in the same commit.
@@ -226,6 +272,7 @@ def checkout():
             kitchen_id=int(kitchen_id), customer_ref=customer_ref,
             lines=lines, delivery_address=address, delivery_notes=notes,
             promo_code=promo_code,
+            idempotency_record=db.session.get(IdempotencyKey, scoped_idem_key) if scoped_idem_key else None,
         )
     except OrderError as e:
         db.session.rollback()
@@ -235,7 +282,20 @@ def checkout():
         log.exception("checkout failed")
         return jsonify({"error": {"code": "INTERNAL", "message": "Checkout failed"}}), 500
 
-    resp_body = order_json(order, include_payment=True)
+    if not current_app.config.get("PAYMENTS_MOCK", True):
+        try:
+            session = order_service.payments.create_checkout_session(
+                order, f"checkout:{scoped_idem_key or f'user:{user.id}:order:{order.id}'}"
+            )
+            order.payment.checkout_session_id = session["id"]
+            resp_body = {"order": order_json(order, include_payment=True),
+                         "checkout_url": session["url"]}
+        except order_service.payments.PaymentError:
+            db.session.rollback()
+            log.exception("Stripe Checkout session creation failed for order %s", order.id)
+            return jsonify({"error": {"code": "PAYMENT_UNAVAILABLE", "message": "Could not start payment. Retry checkout."}}), 503
+    else:
+        resp_body = order_json(order, include_payment=True)
     status = 201
     if scoped_idem_key:
         try:
@@ -248,7 +308,15 @@ def checkout():
             db.session.rollback()
             log.exception("checkout idempotency completion failed")
             return jsonify({"error": {"code": "INTERNAL", "message": "Checkout completion failed"}}), 500
-    _clear_server_cart(user.id)
+    else:
+        try:
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+            log.exception("checkout completion failed")
+            return jsonify({"error": {"code": "INTERNAL", "message": "Checkout completion failed"}}), 500
+    if current_app.config.get("PAYMENTS_MOCK", True):
+        _clear_server_cart(user.id)
     return resp_body, status
 
 

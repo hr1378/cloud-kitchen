@@ -99,6 +99,18 @@ def login(client, email, password="password123"):
     return {"Authorization": f"Bearer {r.get_json()['token']}"}
 
 
+def save_cart(client, headers, kitchen, qty=1):
+    response = client.put("/api/v1/orders/cart", json={
+        "kitchen_id": kitchen["kitchen"],
+        "items": [{
+            "menu_item_id": kitchen["item"], "quantity": qty,
+            "options": [{"group_id": kitchen["group"], "option_id": kitchen["option"]}],
+            "name": "Test Burger", "unit_price": "12.00",
+        }],
+    }, headers=headers)
+    assert response.status_code == 200, response.get_json()
+
+
 def order_body(kitchen, qty=1, promo=None):
     b = {
         "kitchen_id": kitchen["kitchen"],

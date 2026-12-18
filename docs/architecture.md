@@ -80,13 +80,13 @@ order_service.transition_order ──► outbox_events (same txn)
 
 | Failure | Behavior |
 |---|---|
-| Redis down | Cache misses → DB; rate limit fails open; SSE falls back to DB poll; outbox still durable |
+| Redis down | Cart and login fail closed; SSE falls back to DB poll; outbox remains durable in Postgres |
 | Relay down | Outbox accumulates; relay drains on restart (no loss) |
 | Consumer crash | Cursor + inbox resume; `consumer_failures` retry with backoff |
 | Poison event | 5 attempts → `dead_letters`; replay via admin API |
 | Projection wrong | `python -m app.workers.backfill` rebuilds from orders |
 | Stuck order | scheduler logs `stuck-orders` alert >60min in PREPARING/READY |
-| Abandoned checkout | scheduler fails PENDING orders >15min |
+| Abandoned checkout | scheduler fails PENDING orders after the Stripe checkout hold expires |
 
 ## API surface (v1)
 

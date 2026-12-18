@@ -572,6 +572,7 @@ class Payment(TimestampMixin, db.Model):
     status: Mapped[str] = mapped_column(String(20), default="PENDING", nullable=False)  # PENDING/AUTHORIZED/CAPTURED/REFUNDED/FAILED
     provider: Mapped[str] = mapped_column(String(40), default="mock", nullable=False)
     provider_ref: Mapped[str | None] = mapped_column(String(120))
+    checkout_session_id: Mapped[str | None] = mapped_column(String(120), unique=True)
     failure_reason: Mapped[str | None] = mapped_column(Text)
 
     order: Mapped[Order] = relationship(back_populates="payment")

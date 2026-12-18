@@ -85,8 +85,17 @@ def resolve_token(raw: str | None) -> User | None:
         return None
     if token.expires_at and token.expires_at < _utcnow():
         return None
-    token.last_used_at = _utcnow()
-    db.session.commit()
+    now = _utcnow()
+    last_used = token.last_used_at
+    if last_used is None:
+        token.last_used_at = now
+        db.session.commit()
+    else:
+        if last_used.tzinfo is None:
+            last_used = last_used.replace(tzinfo=timezone.utc)
+        if now - last_used >= timedelta(minutes=5):
+            token.last_used_at = now
+            db.session.commit()
     return token.user
 
 

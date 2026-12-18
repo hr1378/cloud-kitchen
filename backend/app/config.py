@@ -12,8 +12,9 @@ class Config:
     )
     SQLALCHEMY_TRACK_MODIFICATIONS = False
     SQLALCHEMY_ENGINE_OPTIONS = {
-        "pool_size": 10,
-        "max_overflow": 20,
+        "pool_size": int(_env("DB_POOL_SIZE", "5")),
+        "max_overflow": int(_env("DB_MAX_OVERFLOW", "5")),
+        "pool_timeout": int(_env("DB_POOL_TIMEOUT", "30")),
         "pool_pre_ping": True,
     }
 
@@ -34,7 +35,14 @@ class Config:
 
     # Stub payments: never enabled in production without a real provider
     PAYMENTS_MOCK = _env("PAYMENTS_MOCK", "true").lower() == "true"
+    STRIPE_SECRET_KEY = _env("STRIPE_SECRET_KEY")
+    STRIPE_WEBHOOK_SECRET = _env("STRIPE_WEBHOOK_SECRET")
+    STRIPE_SUCCESS_URL = _env("STRIPE_SUCCESS_URL")
+    STRIPE_CANCEL_URL = _env("STRIPE_CANCEL_URL")
+    STRIPE_CHECKOUT_TTL_MINUTES = int(_env("STRIPE_CHECKOUT_TTL_MINUTES", "60"))
     ENVIRONMENT = _env("APP_ENV", "development").lower()
+    FORCE_HTTPS = _env("FORCE_HTTPS", "false").lower() == "true"
+    TRUSTED_PROXY_COUNT = int(_env("TRUSTED_PROXY_COUNT", "0"))
 
 
 class TestingConfig(Config):

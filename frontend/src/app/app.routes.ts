@@ -23,6 +23,7 @@ export const routes: Routes = [
   { path: 'ops', component: OpsComponent },
   { path: 'kitchens/:id', component: MenuComponent },
   { path: 'cart', component: CheckoutComponent, data: { requiresCustomer: true } },
+  { path: 'orders/checkout', component: CheckoutComponent, data: { requiresCustomer: true } },
   { path: 'orders/:id', component: OrderTrackingComponent },
   { path: 'kitchen/:kitchenId', component: KitchenQueueComponent },
   { path: '**', redirectTo: '' },

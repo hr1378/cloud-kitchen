@@ -1,0 +1,172 @@
+x-logging: &bounded-logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "5"
+
+services:
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+    networks: [private]
+    logging: *bounded-logging
+
+  migrate:
+    build:
+      context: ../backend
+    command: ["flask", "--app", "wsgi", "db", "upgrade"]
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in infra/.env.production}
+      DB_POOL_SIZE: ${DB_POOL_SIZE:-3}
+      DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-2}
+      APP_ENV: production
+      PAYMENTS_MOCK: "false"
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:?Set STRIPE_SECRET_KEY in infra/.env.production}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:?Set STRIPE_WEBHOOK_SECRET in infra/.env.production}
+      STRIPE_CHECKOUT_TTL_MINUTES: ${STRIPE_CHECKOUT_TTL_MINUTES:-60}
+      STRIPE_SUCCESS_URL: ${PUBLIC_ORIGIN:?Set PUBLIC_ORIGIN in infra/.env.production}/orders/checkout?payment=success
+      STRIPE_CANCEL_URL: ${PUBLIC_ORIGIN:?Set PUBLIC_ORIGIN in infra/.env.production}/cart?payment=cancelled
+      FORCE_HTTPS: "true"
+      TRUSTED_PROXY_COUNT: "1"
+      CORS_ORIGINS: ${PUBLIC_ORIGIN:?Set PUBLIC_ORIGIN in infra/.env.production}
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: "no"
+    networks: [private]
+    logging: *bounded-logging
+
+  api:
+    build:
+      context: ../backend
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in infra/.env.production}
+      DB_POOL_SIZE: ${DB_POOL_SIZE:-3}
+      DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-2}
+      APP_ENV: production
+      PAYMENTS_MOCK: "false"
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:?Set STRIPE_SECRET_KEY in infra/.env.production}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:?Set STRIPE_WEBHOOK_SECRET in infra/.env.production}
+      STRIPE_CHECKOUT_TTL_MINUTES: ${STRIPE_CHECKOUT_TTL_MINUTES:-60}
+      STRIPE_SUCCESS_URL: ${PUBLIC_ORIGIN:?Set PUBLIC_ORIGIN in infra/.env.production}/orders/checkout?payment=success
+      STRIPE_CANCEL_URL: ${PUBLIC_ORIGIN:?Set PUBLIC_ORIGIN in infra/.env.production}/cart?payment=cancelled
+      FORCE_HTTPS: "true"
+      TRUSTED_PROXY_COUNT: "1"
+      CORS_ORIGINS: ${PUBLIC_ORIGIN:?Set PUBLIC_ORIGIN in infra/.env.production}
+      REDIS_URL: redis://redis:6379/0
+      EVENT_BUS: redis
+    depends_on:
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    restart: unless-stopped
+    volumes:
+      - uploads:/app/app/static/uploads
+    networks: [private]
+    logging: *bounded-logging
+
+  relay:
+    build:
+      context: ../backend
+    command: ["python", "-m", "app.workers.relay"]
+    environment: &worker-env
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in infra/.env.production}
+      DB_POOL_SIZE: ${DB_POOL_SIZE:-2}
+      DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-1}
+      APP_ENV: production
+      PAYMENTS_MOCK: "false"
+      FORCE_HTTPS: "true"
+      TRUSTED_PROXY_COUNT: "1"
+      CORS_ORIGINS: ${PUBLIC_ORIGIN:?Set PUBLIC_ORIGIN in infra/.env.production}
+      REDIS_URL: redis://redis:6379/0
+      EVENT_BUS: redis
+    depends_on:
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    networks: [private]
+    logging: *bounded-logging
+
+  consumer-stats:
+    build:
+      context: ../backend
+    command: ["python", "-m", "app.workers.consumer", "--name", "kitchen-stats"]
+    environment: *worker-env
+    depends_on:
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    networks: [private]
+    logging: *bounded-logging
+
+  consumer-notifications:
+    build:
+      context: ../backend
+    command: ["python", "-m", "app.workers.consumer", "--name", "notifications"]
+    environment: *worker-env
+    depends_on:
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    networks: [private]
+    logging: *bounded-logging
+
+  scheduler:
+    build:
+      context: ../backend
+    command: ["python", "-m", "app.workers.scheduler"]
+    environment: *worker-env
+    depends_on:
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    networks: [private]
+    logging: *bounded-logging
+
+  web:
+    build:
+      context: ../frontend
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ${TLS_CERT_DIR:?Set TLS_CERT_DIR in infra/.env.production}:/etc/nginx/certs:ro
+      - ./nginx/nginx.production.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    networks: [private]
+    logging: *bounded-logging
+
+networks:
+  private:
+    driver: bridge
+
+volumes:
+  redisdata:
+  uploads:

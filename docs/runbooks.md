@@ -21,13 +21,15 @@ Scheduler logs `stuck-orders alert: N orders in PREPARING/READY > 60m`.
 
 ## Abandoned PENDING orders
 
-Scheduler auto-fails PENDING orders older than 15min (mock payment captured
-at checkout — verify refund path if a real PSP is attached).
+Scheduler auto-fails PENDING orders older than the configured checkout hold
+(75 minutes by default), releasing reserved stock and expiring an active Stripe
+Checkout session.
 
 ## Redis outage
 
-- Cache misses → DB (slower but correct).
-- Rate limiting fails open (logins unthrottled — temporary).
+- Cart reads/saves and checkout fail closed with `503`; cart data is not backed
+  by PostgreSQL. Restore Redis/AOF before accepting orders.
+- Login fails closed with `503` because the login rate limiter requires Redis.
 - SSE continues via DB poll.
 - Outbox relay loses transport → outbox rows accumulate unpublished;
   on Redis recovery they flush automatically. Check `unpublished_outbox`.
