@@ -80,20 +80,37 @@ a file-log shipper for full coverage.
 | Email | Password | Role | Scope |
 |---|---|---|---|
 | `admin@cloudkitchen.dev` | `admin12345` | admin | everything |
+| `ops.admin@cloudkitchen.dev` | `opsadmin12345` | admin | secondary admin / ops lead |
 | `kitchen@cloudkitchen.dev` | `kitchen12345` | kitchen_operator | Downtown Kitchen |
+| `staff.riverside@cloudkitchen.dev` | `riverside12345` | kitchen_operator | Riverside Kitchen |
+| `staff.salad@cloudkitchen.dev` | `salad12345` | kitchen_operator | Salad Central |
 | `staff.tokyo@cloudkitchen.dev` | `tokyo12345` | kitchen_operator | Tokyo Lane — Central |
+| `staff.tokyo.east@cloudkitchen.dev` | `tokyo12345` | kitchen_operator | Tokyo Lane — Eastside |
 | `staff.nonnas@cloudkitchen.dev` | `nonnas12345` | kitchen_operator | Nonna's — Downtown |
+| `staff.nonnas.west@cloudkitchen.dev` | `nonnas12345` | kitchen_operator | Nonna's — West End |
+| `staff.smokey@cloudkitchen.dev` | `smokey12345` | kitchen_operator | Smokey J's — Riverside |
 | `staff.verde@cloudkitchen.dev` | `verde12345` | kitchen_operator | Verde Taqueria — Main |
+| `staff.verde.north@cloudkitchen.dev` | `verde12345` | kitchen_operator | Verde Taqueria — North |
 | `chef.downtown@cloudkitchen.dev` | `chef12345` | chef | Downtown Kitchen (queue only) |
+| `chef.riverside@cloudkitchen.dev` | `chef12345` | chef | Riverside Kitchen (queue only) |
+| `chef.salad@cloudkitchen.dev` | `chef12345` | chef | Salad Central (queue only) |
 | `chef.tokyo@cloudkitchen.dev` | `chef12345` | chef | Tokyo Lane — Central (queue only) |
 | `chef.nonnas@cloudkitchen.dev` | `chef12345` | chef | Nonna's — Downtown (queue only) |
+| `chef.nonnas.west@cloudkitchen.dev` | `chef12345` | chef | Nonna's — West End (queue only) |
+| `chef.smokey@cloudkitchen.dev` | `chef12345` | chef | Smokey J's — Riverside (queue only) |
 | `chef.verde@cloudkitchen.dev` | `chef12345` | chef | Verde Taqueria — Main (queue only) |
-| `partner@cloudkitchen.dev` | `partner12345` | delivery_partner | delivery portal |
-| `customer@cloudkitchen.dev` | `customer12345` | customer | guest checkout |
-| `ana@cloudkitchen.dev` | `ana12345` | customer | order history (3 restaurants) |
-| `bob@cloudkitchen.dev` | `bob12345` | customer | order history (3 restaurants) |
+| `partner@cloudkitchen.dev` | `partner12345` | delivery_partner | e-bike courier (max 3) |
+| `partner.scooter@cloudkitchen.dev` | `partner12345` | delivery_partner | scooter courier (max 4) |
+| `partner.car@cloudkitchen.dev` | `partner12345` | delivery_partner | car courier (max 6) |
+| `partner.bike@cloudkitchen.dev` | `partner12345` | delivery_partner | bike courier (max 2) |
+| `customer@cloudkitchen.dev` | `customer12345` | customer | fresh / guest checkout |
+| `ana@cloudkitchen.dev` | `ana12345` | customer | order history + live delivery |
+| `bob@cloudkitchen.dev` | `bob12345` | customer | order history (BBQ/Pasta/Salad) |
 | `cy@cloudkitchen.dev` | `cy12345` | customer | order history (3 restaurants) |
 | `dana@cloudkitchen.dev` | `dana12345` | customer | order history (3 restaurants) |
+| `eve@cloudkitchen.dev` | `eve12345` | customer | healthy orders + active `PREPARING` |
+| `farid@cloudkitchen.dev` | `farid12345` | customer | multi-kitchen + active `READY` |
+| `gina@cloudkitchen.dev` | `gina12345` | customer | saved Redis cart + `CANCELLED` order |
 
 UI areas: `/` browse · `/restaurants` directory · `/search` · `/cart` · `/orders/:id` tracking ·
 `/login` (role tabs: customer / employee / delivery partner + demo quick sign-in) ·

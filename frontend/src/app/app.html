@@ -2,9 +2,9 @@
   <a class="brand" routerLink="/">Cloud Kitchen</a>
   <nav>
     <a routerLink="/restaurants">Restaurants</a>
-    <a routerLink="/search">Search</a>
     <a routerLink="/cart">Cart@if (auth.user()?.role === 'customer' && cartCount() > 0) { · {{ cartCount() }} }</a>
     @if (auth.user(); as u) {
+      @if (u.role === 'customer') { <a routerLink="/orders">Orders</a> }
       @if (u.role === 'delivery_partner') { <a routerLink="/partner">Deliveries</a> }
       @if (u.role === 'admin') { <a routerLink="/dashboard">Dashboard</a> <a routerLink="/ops">Ops</a> <a routerLink="/admin">Admin</a> }
       @if (u.role === 'kitchen_operator' || u.role === 'chef') {

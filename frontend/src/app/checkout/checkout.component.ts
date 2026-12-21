@@ -74,6 +74,30 @@ import { Subscription, debounceTime, distinctUntilChanged, Subject, switchMap, c
             @if (appliedPromo()) { <button class="remove-promo" (click)="removePromo()">Remove</button> }
           </div>
           @if (promoMessage()) { <p class="promo-message" [class.error]="promoInvalid()">{{ promoMessage() }}</p> }
+
+          <h2>Payment</h2>
+          <div class="card-form">
+            <label>Card number
+              <input inputmode="numeric" placeholder="1234 5678 9012 3456" autocomplete="cc-number"
+                     [ngModel]="cardNumber" (ngModelChange)="onCardNumber($event)" maxlength="19" />
+            </label>
+            <div class="row">
+              <label>Expiry
+                <input inputmode="numeric" placeholder="MM/YY" autocomplete="cc-exp"
+                       [ngModel]="cardExpiry" (ngModelChange)="onCardExpiry($event)" maxlength="7" />
+              </label>
+              <label>CVC
+                <input inputmode="numeric" placeholder="123" autocomplete="cc-csc"
+                       [ngModel]="cardCvc" (ngModelChange)="cardCvc = digitsOnly($event, 4)" maxlength="4" />
+              </label>
+            </div>
+            <label>Name on card
+              <input [(ngModel)]="cardName" placeholder="Full name as shown on card" autocomplete="cc-name" />
+            </label>
+            @if (cardError()) { <p class="error" role="alert">{{ cardError() }}</p> }
+            <p class="muted secure">🔒 Card details are checked for format only and never leave your browser.
+              Live Stripe payments activate once the API keys are configured on the server.</p>
+          </div>
         </div>
 
         <aside class="summary">
@@ -155,6 +179,8 @@ import { Subscription, debounceTime, distinctUntilChanged, Subject, switchMap, c
     .promo-row button:disabled { opacity: .6; }
     .promo-row .remove-promo { color: #984733; }
     .promo-message { margin: .4rem 0; color: #33764b; font-size: .84rem; }
+    .card-form { display: flex; flex-direction: column; gap: .6rem; max-width: 480px; }
+    .card-form label { display: flex; flex-direction: column; gap: .35rem; color: #55564f; font-size: .84rem; font-weight: 600; }
     .discount { color: #33764b; }
     @media (max-width: 560px) { .line { grid-template-columns: 1fr auto; } .line-total { text-align: left; } .line .link { justify-self: end; } .row { flex-direction: column; } .kitchen-note { align-items: flex-start; flex-direction: column; } }
   `],
@@ -179,6 +205,12 @@ export class CheckoutComponent implements OnInit, OnDestroy {
   promoMessage = signal<string | null>(null);
   promoInvalid = signal(false);
   promoBusy = signal(false);
+
+  cardNumber = '';
+  cardExpiry = '';
+  cardCvc = '';
+  cardName = '';
+  cardError = signal<string | null>(null);
 
   addr = { line1: '', line2: '', city: '', zip: '', instructions: '' };
   notes = '';
@@ -333,9 +365,55 @@ export class CheckoutComponent implements OnInit, OnDestroy {
 
   ngOnDestroy() { this.quoteSub.unsubscribe(); this.quoteChanges.complete(); }
 
+  digitsOnly(v: string, max: number): string {
+    return v.replace(/\D/g, '').slice(0, max);
+  }
+
+  onCardNumber(v: string) {
+    const d = this.digitsOnly(v, 16);
+    this.cardNumber = d.replace(/(\d{4})(?=\d)/g, '$1 ');
+  }
+
+  onCardExpiry(v: string) {
+    const d = this.digitsOnly(v, 4);
+    this.cardExpiry = d.length > 2 ? `${d.slice(0, 2)}/${d.slice(2)}` : d;
+  }
+
+  private validateCard(): boolean {
+    this.cardError.set(null);
+    const digits = this.cardNumber.replace(/\D/g, '');
+    if (digits.length < 13 || digits.length > 19) {
+      this.cardError.set('Enter a valid card number.');
+      return false;
+    }
+    const m = /^(\d{2})\/(\d{2})$/.exec(this.cardExpiry);
+    if (!m) {
+      this.cardError.set('Enter the expiry as MM/YY.');
+      return false;
+    }
+    const month = Number(m[1]);
+    const year = 2000 + Number(m[2]);
+    const now = new Date();
+    if (month < 1 || month > 12 || year < now.getFullYear() ||
+        (year === now.getFullYear() && month < now.getMonth() + 1)) {
+      this.cardError.set('Card expiry is invalid or in the past.');
+      return false;
+    }
+    if (this.cardCvc.length < 3) {
+      this.cardError.set('Enter the 3–4 digit CVC.');
+      return false;
+    }
+    if (!this.cardName.trim()) {
+      this.cardError.set('Enter the name on the card.');
+      return false;
+    }
+    return true;
+  }
+
   placeOrder() {
     const kid = this.kitchenId();
     if (!kid || this.submitting()) return;
+    if (!this.validateCard()) return;
     const items = this.payload();
     const address = {
       line1: this.addr.line1.trim(),

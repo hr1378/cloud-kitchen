@@ -528,9 +528,17 @@ CUSTOMER_HISTORY = {
     "bob@cloudkitchen.dev":   ["nonnas-downtown", "smokey-js-riverside", "salad-central"],
     "cy@cloudkitchen.dev":    ["verde-main", "riverside-kitchen", "downtown-kitchen"],
     "dana@cloudkitchen.dev":  ["tokyo-lane-eastside", "nonnas-westend", "verde-north"],
+    "eve@cloudkitchen.dev":   ["salad-central", "verde-north", "tokyo-lane-central"],
+    "farid@cloudkitchen.dev": ["smokey-js-riverside", "nonnas-westend", "riverside-kitchen"],
+    "gina@cloudkitchen.dev":  ["downtown-kitchen", "salad-central", "verde-main"],
 }
 
 DELIVERED_PATH = ["CONFIRMED", "PREPARING", "READY", "OUT_FOR_DELIVERY", "DELIVERED"]
+CUSTOMER_LATEST_PATH = {
+    "eve@cloudkitchen.dev": ["CONFIRMED", "PREPARING"],
+    "farid@cloudkitchen.dev": ["CONFIRMED", "PREPARING", "READY"],
+    "gina@cloudkitchen.dev": ["CANCELLED"],
+}
 
 
 def seed_customer_history(app):
@@ -549,44 +557,89 @@ def seed_customer_history(app):
             ) or 0
             if have >= len(slugs):
                 continue
+            latest_path = CUSTOMER_LATEST_PATH.get(
+                email, ["CONFIRMED", "PREPARING", "READY", "OUT_FOR_DELIVERY"]
+            )
             for i, kslug in enumerate(slugs):
                 kitchen = kitchens.get(kslug)
                 if kitchen is None:
                     continue
-                # mostly delivered history, latest order still in flight
-                path = DELIVERED_PATH if i < len(slugs) - 1 else \
-                    ["CONFIRMED", "PREPARING", "READY", "OUT_FOR_DELIVERY"]
+                # mostly delivered history, latest order reflects customer's scenario
+                path = DELIVERED_PATH if i < len(slugs) - 1 else latest_path
                 _place_seeded_order(kitchen, ref, days_ago=3 * (i + 1) + rng.randint(0, 4),
                                     path=path, rng=rng)
 
 
+def seed_demo_carts(app):
+    """Pre-populate a saved Redis cart for gina@cloudkitchen.dev when empty."""
+    import json
+    from app.extensions import get_redis
+    with app.app_context():
+        user = db.session.scalar(select(User).where(User.email == "gina@cloudkitchen.dev"))
+        kitchen = db.session.scalar(select(Kitchen).where(Kitchen.slug == "salad-central"))
+        if user is None or kitchen is None:
+            return
+        item = db.session.scalar(
+            select(MenuItem).where(MenuItem.kitchen_id == kitchen.id, MenuItem.is_available.is_(True))
+        )
+        if item is None:
+            return
+        try:
+            r = get_redis()
+            key = f"cart:user:{user.id}"
+            if r.get(key):
+                return
+            options = []
+            for grp in item.option_groups:
+                if grp.min_select > 0 and grp.options:
+                    options.append({"group_id": grp.id, "option_id": grp.options[0].id})
+            cart = {
+                "owner_user_id": user.id,
+                "kitchen_id": kitchen.id,
+                "items": [{
+                    "menu_item_id": item.id,
+                    "quantity": 1,
+                    "options": options,
+                    "name": item.name,
+                    "unit_price": str(item.price),
+                    "options_label": "",
+                }],
+            }
+            r.setex(key, 60 * 60 * 24 * 30, json.dumps(cart))
+            print(f"  cart: seeded saved cart for {user.email} ({item.name})")
+        except Exception as e:
+            print(f"  cart seed skipped: {e}")
+
+
 def seed_partner_history(app):
-    """Give the demo delivery partner history (completed runs) and leave
-    UNASSIGNED deliveries available to claim in the partner portal."""
+    """Give demo delivery partners completed runs and leave UNASSIGNED
+    deliveries available to claim in the partner portal."""
     with app.app_context():
         from app.services import delivery as delivery_service
-        pu = db.session.scalar(select(User).where(User.email == "partner@cloudkitchen.dev"))
-        partner = db.session.scalar(
-            select(DeliveryPartner).where(DeliveryPartner.user_id == pu.id)
-        ) if pu else None
-        if partner is None:
-            return
-        unassigned = delivery_service.list_unassigned()
-        # only complete deliveries whose order is already out/delivered,
-        # so we don't strand an order in READY with a finished delivery
-        candidates = [d for d in unassigned
-                      if d.order and d.order.status in ("OUT_FOR_DELIVERY", "DELIVERED")]
-        # complete up to 2 for history; leave the rest claimable
-        for d in candidates[:2]:
-            try:
-                delivery_service.assign_delivery(d.id, partner.id, actor="seed")
-                delivery_service.transition_delivery(d.id, "PICKED_UP",
-                                                     partner_id=partner.id, actor="seed")
-                delivery_service.transition_delivery(d.id, "DELIVERED",
-                                                     partner_id=partner.id, actor="seed")
-            except Exception as e:
-                print(f"  partner history delivery {d.id}: {e}")
-        left = len(unassigned) - min(2, len(candidates))
+        partner_emails = [
+            ("partner@cloudkitchen.dev", 2),
+            ("partner.car@cloudkitchen.dev", 1),
+        ]
+        for email, target_runs in partner_emails:
+            pu = db.session.scalar(select(User).where(User.email == email))
+            partner = db.session.scalar(
+                select(DeliveryPartner).where(DeliveryPartner.user_id == pu.id)
+            ) if pu else None
+            if partner is None:
+                continue
+            unassigned = delivery_service.list_unassigned()
+            candidates = [d for d in unassigned
+                          if d.order and d.order.status in ("OUT_FOR_DELIVERY", "DELIVERED")]
+            for d in candidates[:target_runs]:
+                try:
+                    delivery_service.assign_delivery(d.id, partner.id, actor="seed")
+                    delivery_service.transition_delivery(d.id, "PICKED_UP",
+                                                         partner_id=partner.id, actor="seed")
+                    delivery_service.transition_delivery(d.id, "DELIVERED",
+                                                         partner_id=partner.id, actor="seed")
+                except Exception as e:
+                    print(f"  partner history delivery {d.id}: {e}")
+        left = len(delivery_service.list_unassigned())
         if left > 0:
             print(f"  partner: {left} unassigned deliveries left to claim")
 
@@ -606,8 +659,12 @@ def backfill_images():
 DEMO_USERS = [
     # (email, password, role) — demo accounts for RBAC; change before real use
     ("admin@cloudkitchen.dev", "admin12345", "admin"),
+    ("ops.admin@cloudkitchen.dev", "opsadmin12345", "admin"),
     ("kitchen@cloudkitchen.dev", "kitchen12345", "kitchen_operator"),
     ("partner@cloudkitchen.dev", "partner12345", "delivery_partner"),
+    ("partner.scooter@cloudkitchen.dev", "partner12345", "delivery_partner"),
+    ("partner.car@cloudkitchen.dev", "partner12345", "delivery_partner"),
+    ("partner.bike@cloudkitchen.dev", "partner12345", "delivery_partner"),
     ("customer@cloudkitchen.dev", "customer12345", "customer"),
     # registered customers — each gets seeded order history across
     # multiple restaurants (see seed_customer_history)
@@ -615,6 +672,17 @@ DEMO_USERS = [
     ("bob@cloudkitchen.dev", "bob12345", "customer"),
     ("cy@cloudkitchen.dev", "cy12345", "customer"),
     ("dana@cloudkitchen.dev", "dana12345", "customer"),
+    ("eve@cloudkitchen.dev", "eve12345", "customer"),
+    ("farid@cloudkitchen.dev", "farid12345", "customer"),
+    ("gina@cloudkitchen.dev", "gina12345", "customer"),
+]
+
+# Delivery partner profiles: (email, name, phone, vehicle, max_concurrent_deliveries)
+DEMO_PARTNERS = [
+    ("partner@cloudkitchen.dev", "Demo Courier", "+1-555-0100", "e-bike", 3),
+    ("partner.scooter@cloudkitchen.dev", "Maya Lin", "+1-555-0102", "scooter", 4),
+    ("partner.car@cloudkitchen.dev", "Marcus Vance", "+1-555-0103", "car", 6),
+    ("partner.bike@cloudkitchen.dev", "Sam Rivera", "+1-555-0104", "bike", 2),
 ]
 
 # Kitchen staff ("employees"): accounts bound to a specific kitchen by
@@ -622,18 +690,28 @@ DEMO_USERS = [
 # role: kitchen_operator = owner/manager (menu + photos), chef = line staff.
 DEMO_STAFF = [
     ("kitchen@cloudkitchen.dev", "kitchen12345", "kitchen_operator", "downtown-kitchen"),
+    ("staff.riverside@cloudkitchen.dev", "riverside12345", "kitchen_operator", "riverside-kitchen"),
+    ("staff.salad@cloudkitchen.dev", "salad12345", "kitchen_operator", "salad-central"),
     ("staff.tokyo@cloudkitchen.dev", "tokyo12345", "kitchen_operator", "tokyo-lane-central"),
+    ("staff.tokyo.east@cloudkitchen.dev", "tokyo12345", "kitchen_operator", "tokyo-lane-eastside"),
     ("staff.nonnas@cloudkitchen.dev", "nonnas12345", "kitchen_operator", "nonnas-downtown"),
+    ("staff.nonnas.west@cloudkitchen.dev", "nonnas12345", "kitchen_operator", "nonnas-westend"),
+    ("staff.smokey@cloudkitchen.dev", "smokey12345", "kitchen_operator", "smokey-js-riverside"),
     ("staff.verde@cloudkitchen.dev", "verde12345", "kitchen_operator", "verde-main"),
+    ("staff.verde.north@cloudkitchen.dev", "verde12345", "kitchen_operator", "verde-north"),
     ("chef.downtown@cloudkitchen.dev", "chef12345", "chef", "downtown-kitchen"),
+    ("chef.riverside@cloudkitchen.dev", "chef12345", "chef", "riverside-kitchen"),
+    ("chef.salad@cloudkitchen.dev", "chef12345", "chef", "salad-central"),
     ("chef.tokyo@cloudkitchen.dev", "chef12345", "chef", "tokyo-lane-central"),
     ("chef.nonnas@cloudkitchen.dev", "chef12345", "chef", "nonnas-downtown"),
+    ("chef.nonnas.west@cloudkitchen.dev", "chef12345", "chef", "nonnas-westend"),
+    ("chef.smokey@cloudkitchen.dev", "chef12345", "chef", "smokey-js-riverside"),
     ("chef.verde@cloudkitchen.dev", "chef12345", "chef", "verde-main"),
 ]
 
 
 def seed_users(app):
-    """Create demo role accounts + a delivery partner profile (idempotent)."""
+    """Create demo role accounts + delivery partner profiles (idempotent)."""
     created = []
     with app.app_context():
         for email, password, role in DEMO_USERS:
@@ -643,13 +721,15 @@ def seed_users(app):
             db.session.add(user)
             db.session.flush()
             created.append(email)
-        # partner profile linked to the delivery_partner demo user
-        pu = db.session.scalar(select(User).where(User.email == "partner@cloudkitchen.dev"))
-        if pu and db.session.scalar(select(DeliveryPartner).where(DeliveryPartner.user_id == pu.id)) is None:
-            db.session.add(DeliveryPartner(
-                user_id=pu.id, name="Demo Courier", phone="+1-555-0100",
-                vehicle="e-bike", max_concurrent_deliveries=3,
-            ))
+        # partner profiles linked to delivery_partner demo users
+        for email, name, phone, vehicle, max_conc in DEMO_PARTNERS:
+            pu = db.session.scalar(select(User).where(User.email == email))
+            if pu and db.session.scalar(select(DeliveryPartner).where(DeliveryPartner.user_id == pu.id)) is None:
+                db.session.add(DeliveryPartner(
+                    user_id=pu.id, name=name, phone=phone,
+                    vehicle=vehicle, max_concurrent_deliveries=max_conc,
+                ))
+                created.append(f"partner:{email}")
         # bind kitchen staff to their kitchen by slug (owner scoping);
         # create the staff accounts too if missing
         for email, password, role, kslug in DEMO_STAFF:
@@ -681,6 +761,7 @@ def main():
         print(f"images: set {n} item images")
     seed_orders(app)
     seed_customer_history(app)
+    seed_demo_carts(app)
     seed_partner_history(app)
 
 

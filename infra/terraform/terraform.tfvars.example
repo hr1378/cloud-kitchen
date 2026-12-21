@@ -1,0 +1,20 @@
+# Copy to terraform.tfvars and fill in your GCP project ID.
+project_id    = "my-gcp-project-id"
+region        = "us-central1"
+environment   = "production"
+public_origin = "https://orders.example.com"
+
+# Compute Engine autoscaling bounds (1 to 5 VMs)
+machine_type  = "e2-medium"
+min_instances = 1
+max_instances = 5
+
+# Optional: set repo_url to auto-build & start backend + workers on VM boot
+repo_url    = ""
+repo_branch = "master"
+
+# Cloud SQL & Memorystore sizing
+db_tier                = "db-f1-micro"
+db_deletion_protection = true
+redis_tier             = "BASIC"
+redis_memory_size_gb   = 1
