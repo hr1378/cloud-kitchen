@@ -1,8 +1,10 @@
 import { Component, inject, signal, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterLink } from '@angular/router';
+import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
 import { ApiService } from '../core/api.service';
 import { AuthService } from '../core/auth.service';
+import { environment } from '../../environments/environment';
 
 @Component({
   selector: 'app-dashboard',
@@ -13,6 +15,15 @@ import { AuthService } from '../core/auth.service';
       <p><a routerLink="/login">Sign in</a> with an admin account.</p>
     } @else if (auth.user()?.role !== 'admin') {
       <p class="error">Admin role required.</p>
+    } @else if (lookerStudioUrl) {
+      <section class="looker-panel">
+        <h2>Analytics</h2>
+        <iframe
+          [src]="lookerStudioUrl"
+          title="Looker Studio management dashboard"
+          allowfullscreen>
+        </iframe>
+      </section>
     } @else if (data(); as d) {
       <div class="kpis">
         <div class="kpi"><span class="num">{{ d.totals.orders }}</span><span class="lbl">Total orders</span></div>
@@ -87,19 +98,35 @@ import { AuthService } from '../core/auth.service';
     .muted { color: #868e96; }
     .error { color: #c92a2a; }
     a { color: #e8590c; }
+    .looker-panel { margin-top: 1rem; }
+    .looker-panel iframe { display: block; width: 100%; min-height: 75vh; border: 0; }
   `],
 })
 export class DashboardComponent implements OnInit {
   api = inject(ApiService);
   auth = inject(AuthService);
+  private sanitizer = inject(DomSanitizer);
+  lookerStudioUrl: SafeResourceUrl | null = this.safeLookerStudioUrl(environment.lookerStudioEmbedUrl);
   data = signal<any>(null);
+
+  private safeLookerStudioUrl(value: string): SafeResourceUrl | null {
+    if (!value) return null;
+    try {
+      const url = new URL(value);
+      if (url.protocol !== 'https:' || url.hostname !== 'lookerstudio.google.com' ||
+          !url.pathname.startsWith('/embed/reporting/')) return null;
+      return this.sanitizer.bypassSecurityTrustResourceUrl(url.toString());
+    } catch {
+      return null;
+    }
+  }
 
   usd(v: any): string {
     return "$" + Number(v || 0).toFixed(2);
   }
 
   ngOnInit() {
-    if (this.auth.user()?.role !== 'admin') return;
+    if (this.auth.user()?.role !== 'admin' || this.lookerStudioUrl) return;
     this.api.analytics().subscribe(r => this.data.set(r));
   }
 }

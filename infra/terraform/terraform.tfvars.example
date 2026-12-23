@@ -1,20 +1,22 @@
 # Copy to terraform.tfvars and fill in your GCP project ID.
 project_id    = "my-gcp-project-id"
 region        = "us-central1"
-environment   = "production"
+environment   = "staging" # use "production" for REGIONAL Cloud SQL, HTTPS-only CORS, and live Stripe
 public_origin = "https://orders.example.com"
 
-# Compute Engine autoscaling bounds (1 to 5 VMs)
-machine_type  = "e2-medium"
-min_instances = 1
-max_instances = 5
+# Single Compute Engine VM
+zone         = "us-central1-a"
+machine_type = "e2-medium"
 
-# Optional: set repo_url to auto-build & start backend + workers on VM boot
-repo_url    = ""
+# Git repository built into Docker containers on VM boot
+repo_url    = "https://github.com/hr1378/cloud-kitchen.git"
 repo_branch = "master"
 
-# Cloud SQL & Memorystore sizing
+# Cloud SQL sizing (leave db_instance_name empty to auto-append a random hex suffix)
 db_tier                = "db-f1-micro"
-db_deletion_protection = true
-redis_tier             = "BASIC"
-redis_memory_size_gb   = 1
+db_instance_name       = ""
+db_deletion_protection = false # set true for production
+
+# BigQuery (single dataset & orders table for Looker Studio)
+bigquery_dataset_id       = "cloud_kitchen_analytics"
+bigquery_seed_sample_data = true

@@ -4,9 +4,15 @@ variable "project_id" {
 }
 
 variable "region" {
-  description = "GCP region for Compute Engine, Cloud SQL, Memorystore, and networking."
+  description = "GCP region for Compute Engine, Cloud SQL, and networking."
   type        = string
   default     = "us-central1"
+}
+
+variable "zone" {
+  description = "Compute Engine zone for the single application VM."
+  type        = string
+  default     = "us-central1-a"
 }
 
 variable "environment" {
@@ -26,7 +32,7 @@ variable "name_prefix" {
   default     = "cloud-kitchen"
 }
 
-# --- Compute Engine (up to 5 instances) ---
+# --- Compute Engine (single VM) ---
 
 variable "machine_type" {
   description = "Compute Engine machine type for application/worker VMs."
@@ -34,44 +40,16 @@ variable "machine_type" {
   default     = "e2-medium"
 }
 
-variable "min_instances" {
-  description = "Minimum number of Compute Engine instances in the Managed Instance Group."
-  type        = number
-  default     = 1
-
-  validation {
-    condition     = var.min_instances >= 1 && var.min_instances <= 5
-    error_message = "min_instances must be between 1 and 5."
-  }
-}
-
-variable "max_instances" {
-  description = "Maximum number of Compute Engine instances in the Managed Instance Group (capped at 5)."
-  type        = number
-  default     = 5
-
-  validation {
-    condition     = var.max_instances >= 1 && var.max_instances <= 5
-    error_message = "max_instances must be between 1 and 5."
-  }
-}
-
 variable "app_port" {
-  description = "HTTP port exposed by the application / reverse proxy on Compute Engine VMs."
+  description = "HTTP port exposed by the backend Docker container on Compute Engine VMs."
   type        = number
   default     = 8000
 }
 
-variable "allowed_http_cidrs" {
-  description = "Source CIDR blocks allowed to reach the Compute Engine HTTP/HTTPS endpoints."
-  type        = list(string)
-  default     = ["0.0.0.0/0"]
-}
-
 variable "repo_url" {
-  description = "Optional Git repository URL cloned on VM boot; leave empty to configure manually over IAP SSH."
+  description = "Git repository URL cloned on VM boot to build and run the app Docker containers."
   type        = string
-  default     = ""
+  default     = "https://github.com/hr1378/cloud-kitchen.git"
 }
 
 variable "repo_branch" {
@@ -108,34 +86,30 @@ variable "db_user" {
   default     = "ck_app"
 }
 
+variable "db_instance_name" {
+  description = "Optional explicit Cloud SQL instance name (defaults to <name_prefix>-<environment>-pg-<random-hex> to avoid GCP's 1-week name reuse lock)."
+  type        = string
+  default     = ""
+}
+
 variable "db_deletion_protection" {
   description = "Prevent accidental deletion of the Cloud SQL instance."
   type        = bool
   default     = true
 }
 
-# --- Memorystore (Redis 7) ---
+# --- BigQuery (Looker Studio reporting) ---
 
-variable "redis_tier" {
-  description = "Memorystore for Redis tier (BASIC or STANDARD_HA)."
+variable "bigquery_dataset_id" {
+  description = "Single BigQuery dataset ID used for Looker Studio reporting."
   type        = string
-  default     = "BASIC"
-
-  validation {
-    condition     = contains(["BASIC", "STANDARD_HA"], var.redis_tier)
-    error_message = "redis_tier must be BASIC or STANDARD_HA."
-  }
+  default     = "cloud_kitchen_analytics"
 }
 
-variable "redis_memory_size_gb" {
-  description = "Memorystore for Redis capacity in GB."
-  type        = number
-  default     = 1
-
-  validation {
-    condition     = var.redis_memory_size_gb >= 1 && var.redis_memory_size_gb <= 300
-    error_message = "redis_memory_size_gb must be between 1 and 300."
-  }
+variable "bigquery_seed_sample_data" {
+  description = "Load 10 sample rows into the BigQuery orders table so Looker Studio works immediately."
+  type        = bool
+  default     = true
 }
 
 # --- App runtime configuration ---

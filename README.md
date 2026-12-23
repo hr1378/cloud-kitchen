@@ -117,6 +117,14 @@ UI areas: `/` browse · `/restaurants` directory · `/search` · `/cart` · `/or
 `/kitchen/:id` ops queue (staff login required) · `/partner` delivery portal ·
 `/dashboard` management analytics (admin) · `/admin` (users/roles, partners, DLQ, lag).
 
+The admin dashboard can embed a Looker Studio report. Set `lookerStudioEmbedUrl`
+in `frontend/src/environments/environment.prod.ts` to the report's secure embed
+URL, then rebuild the frontend. The URL must use
+`https://lookerstudio.google.com/embed/reporting/...`. Without a valid URL, the
+existing API-backed dashboard is shown. The report must already have a BigQuery
+data source; this repository does not currently replicate PostgreSQL data to
+BigQuery.
+
 ## API (v1)
 
 | Method | Path | Purpose |

@@ -62,6 +62,20 @@ FORCE_HTTPS=true
 TRUSTED_PROXY_COUNT=1        # set to the exact trusted proxy chain
 ```
 
+## Looker Studio management dashboard
+
+The admin `/dashboard` route embeds a Looker Studio report when
+`lookerStudioEmbedUrl` is set in `frontend/src/environments/environment.prod.ts`.
+Use the report's secure embed URL, which starts with
+`https://lookerstudio.google.com/embed/reporting/`, then rebuild and deploy the
+frontend. The report should use a BigQuery data source and its sharing settings
+must permit the intended viewers to see it. If no valid embed URL is configured,
+the app keeps using its existing `/api/v1/admin/analytics` dashboard.
+
+The application currently stores operational data in PostgreSQL and does not
+copy it into BigQuery. Create/populate the BigQuery tables or views used by the
+Looker Studio report before switching the dashboard over.
+
 ## Ops checklist
 
 - **IAM**: Cloud Run SA → `roles/cloudsql.client`, `roles/pubsub.publisher`,

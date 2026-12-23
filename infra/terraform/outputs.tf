@@ -1,11 +1,16 @@
-output "vpc_network" {
-  description = "VPC network self-link."
-  value       = google_compute_network.vpc.id
+output "compute_vm_name" {
+  description = "Name of the single Compute Engine application VM."
+  value       = google_compute_instance.app.name
 }
 
-output "compute_mig_name" {
-  description = "Compute Engine Managed Instance Group name (scales 1..5 VMs)."
-  value       = google_compute_region_instance_group_manager.app.name
+output "compute_vm_zone" {
+  description = "Zone containing the Compute Engine application VM."
+  value       = google_compute_instance.app.zone
+}
+
+output "compute_vm_external_ip" {
+  description = "Ephemeral external IP address of the application VM."
+  value       = google_compute_instance.app.network_interface[0].access_config[0].nat_ip
 }
 
 output "compute_service_account" {
@@ -38,14 +43,14 @@ output "cloudsql_private_ip" {
   value       = google_sql_database_instance.postgres.private_ip_address
 }
 
-output "redis_host" {
-  description = "Memorystore Redis private host."
-  value       = google_redis_instance.cache.host
+output "bigquery_dataset_id" {
+  description = "BigQuery dataset ID for Looker Studio reporting."
+  value       = google_bigquery_dataset.analytics.dataset_id
 }
 
-output "redis_port" {
-  description = "Memorystore Redis port."
-  value       = google_redis_instance.cache.port
+output "bigquery_orders_table" {
+  description = "Fully qualified BigQuery orders table ID."
+  value       = "${var.project_id}.${google_bigquery_dataset.analytics.dataset_id}.${google_bigquery_table.orders.table_id}"
 }
 
 output "secret_ids" {
